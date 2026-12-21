@@ -1,7 +1,3 @@
-<p align="left">
-  <img src="assets/aurevena-search-icon.jpg" width="84" alt="Aurevena Search" />
-</p>
-
 # Aurevena Search
 
 Keyless web/news search, clean Markdown/PDF/YouTube reading, domain safety checks, and `MiniLM-L6` INT8 semantic rerank, distillation, query-guard & topic-control MCP plugin + local Python bridge (`v1.30.0`).
