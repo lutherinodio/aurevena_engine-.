@@ -1246,8 +1246,11 @@ function cosineDot(a, b) {
   return s;
 }
 
+const SERP_URL_RE = /^https?:\/\/(?:(?:www\.|news\.)?google\.com\/search\b|(?:lite\.)?duckduckgo\.com\/(?:\?|lite\b)|(?:www\.)?bing\.com\/search\b|search\.brave\.com\/search\b)/i;
+
 async function indexPage(doc) {
   if (!doc || !doc.url || !doc.fullText || doc.fullText.length < 400) return;
+  if (SERP_URL_RE.test(doc.url)) return;
   if (doc.verdict && (doc.verdict.bait_switch || doc.verdict.shell || doc.verdict.dropper)) return;
   const url = normalizeUrl(doc.url);
   if (!/^https?:/i.test(url)) return;
@@ -1370,6 +1373,7 @@ async function findLocalPages(query, siteFilter) {
 
   const scored = [];
   for (const meta of idx) {
+    if (!meta || !meta.u || SERP_URL_RE.test(meta.u)) continue;
     const plainExcerpt = String(meta.excerpt || '').replace(/\[([^\]]*)\]\([^)]+\)/g, '$1');
     const hay = (String(meta.title || '') + ' ' + plainExcerpt).toLowerCase();
     let hits = 0;

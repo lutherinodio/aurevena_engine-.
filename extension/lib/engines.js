@@ -393,9 +393,9 @@ export function googleExtract(maxResults) {
       return abs.href;
     } catch (e) { return rawHref || ''; }
   };
-  const headings = document.querySelectorAll('#rso h3, #search h3').length
-    ? document.querySelectorAll('#rso h3, #search h3')
-    : document.querySelectorAll('h3');
+  const headings = document.querySelectorAll('#rso h3, #rso [role="heading"], #search h3, #search [role="heading"]').length
+    ? document.querySelectorAll('#rso h3, #rso [role="heading"], #search h3, #search [role="heading"]')
+    : document.querySelectorAll('h3, [role="heading"]');
   const results = [];
   const seen = new Set();
   for (const h3 of headings) {
