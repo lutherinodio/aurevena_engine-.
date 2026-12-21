@@ -50,6 +50,26 @@ const sandbox = {
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
     }
+    if (u.startsWith('https://heroes.fandom.com/api.php')) {
+      if (u.includes('list=allpages')) {
+        return new Response(JSON.stringify({ query: { allpages: [{ pageid: 1, ns: 0, title: 'Main Page' }] } }), {
+          status: 200, headers: { 'content-type': 'application/json' }
+        });
+      }
+      if (u.includes('list=search')) {
+        return new Response(JSON.stringify({
+          error: { code: 'internal_api_error_Fandom\\UnifiedSearch\\Gateway\\FailedToCallUnifiedSearch', info: 'gateway error' }
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (u.includes('action=opensearch')) {
+        return new Response(JSON.stringify([
+          'A2',
+          ['Illusion Manipulation', 'Building 26'],
+          ['Power description', 'Secured facility'],
+          ['https://heroes.fandom.com/wiki/Illusion_Manipulation', 'https://heroes.fandom.com/wiki/Building_26']
+        ]), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+    }
     if (u === 'https://hub.example.org/index') {
       const anchors = Array.from({ length: 80 }, (_, i) => `<a href="https://hub.example.org/page-${i}">Page ${i}</a>`).join(' ');
       return new Response(`<!doctype html><html><head><title>Hub Index</title></head><body><main>${anchors}<p>${'Hub directory listing of wiki pages. '.repeat(12)}</p></main></body></html>`, {
@@ -128,5 +148,9 @@ assert.ok(mwSearch.results.some(r => r.title === 'Stewards'));
 // 4. fetch_page include_links:true returns >30 links (80 here, cap 200)
 const hub = await callTool('read', { url: 'https://hub.example.org/index', include_links: true, format: 'auto' });
 assert.equal(hub.links.length, 80);
+
+// 5. Fandom MediaWiki HTTP 200 gateway error falls back cleanly to action=opensearch
+const fandomSearch = await callTool('scout', { query: 'site:heroes.fandom.com illusion manipulation' });
+assert.ok(fandomSearch.results.some(r => r.url === 'https://heroes.fandom.com/wiki/Illusion_Manipulation'), 'opensearch fallback recovers Fandom results');
 
 console.log('ALL_SITE_DISCOVERY_TESTS_PASSED');

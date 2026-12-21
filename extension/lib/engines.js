@@ -805,20 +805,55 @@ export async function discoverSitePages(siteFilter, queryTerms, opts) {
     fetchSiteIndex(siteInfo).catch(() => null)
   ];
   if (siteInfo.kind === 'mediawiki-api' && terms) {
+    const limit = Math.min(Math.max(maxResults * 2, 20), 30);
     const srUrl = siteInfo.apiBase + '?action=query&list=search&srsearch=' + encodeURIComponent(terms)
-      + '&srlimit=' + Math.min(Math.max(maxResults * 2, 20), 30) + '&format=json&utf8=1';
+      + '&srlimit=' + limit + '&format=json&utf8=1';
+    const openSearchUrl = siteInfo.apiBase + '?action=opensearch&search=' + encodeURIComponent(terms)
+      + '&limit=' + limit + '&format=json';
     tasks.push((async () => {
       try {
         const { body } = await httpTextWithTlsFallback(srUrl);
         const data = JSON.parse(body);
-        const hits = data && data.query && Array.isArray(data.query.search) ? data.query.search : [];
-        return hits.map(h => ({
-          title: String(h.title || ''),
-          url: siteInfo.origin + '/wiki/' + encodeURIComponent(String(h.title || '').replace(/ /g, '_')),
-          snippet: cleanText(h.snippet || ''),
-          source_engine: 'wiki-api'
-        })).filter(r => r.title);
-      } catch (e) { return []; }
+        if (!data || data.error) {
+          throw new Error((data && data.error && (data.error.code || data.error.info)) || 'mediawiki search error');
+        }
+        const hits = data.query && Array.isArray(data.query.search) ? data.query.search : [];
+        if (hits.length > 0) {
+          return hits.map(h => ({
+            title: String(h.title || ''),
+            url: siteInfo.origin + '/wiki/' + encodeURIComponent(String(h.title || '').replace(/ /g, '_')),
+            snippet: cleanText(h.snippet || ''),
+            source_engine: 'wiki-api'
+          })).filter(r => r.title);
+        }
+      } catch (e) { /* fall through to opensearch when list=search errors (e.g. Fandom UnifiedSearch) */ }
+      try {
+        const { body } = await httpTextWithTlsFallback(openSearchUrl);
+        const osData = JSON.parse(body);
+        if (Array.isArray(osData) && Array.isArray(osData[1]) && Array.isArray(osData[3])) {
+          const out = [];
+          for (let i = 0; i < osData[1].length; i++) {
+            const title = String(osData[1][i] || '').trim();
+            const href = String(osData[3][i] || '').trim();
+            if (!title) continue;
+            let safeUrl = siteInfo.origin + '/wiki/' + encodeURIComponent(title.replace(/ /g, '_'));
+            if (isHttpUrl(href)) {
+              try {
+                const parsedHref = assertPublicUrl(href);
+                if (parsedHref.origin === siteInfo.origin) safeUrl = parsedHref.href;
+              } catch (e) { /* keep canonical wiki origin URL */ }
+            }
+            out.push({
+              title,
+              url: safeUrl,
+              snippet: cleanText((Array.isArray(osData[2]) && osData[2][i]) || ''),
+              source_engine: 'wiki-api'
+            });
+          }
+          if (out.length > 0) return out;
+        }
+      } catch (e) { /* both endpoints unavailable; site index merges below */ }
+      return [];
     })());
   }
 
