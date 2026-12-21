@@ -4,8 +4,8 @@
     {
       "path": "extension",
       "id": "search-engine",
-      "name": "Search Engine",
-      "version": "1.29.3",
+      "name": "Aurevena Search",
+      "version": "1.30.0",
       "description": "Web search, news, and page/PDF/transcript reading MCP tools with Markdown extraction, query-focused distillation, and domain safety checks. Leave engines unset for general web search.",
       "icon": "icon.svg"
     }

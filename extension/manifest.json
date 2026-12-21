@@ -228,12 +228,12 @@
       "name": "report_issue"
     }
   ],
-  "name": "Search Engine",
+  "name": "Aurevena Search",
   "permissions": [
     "storage",
     "tabs",
     "scripting",
     "antigemFiles"
   ],
-  "version": "1.29.3"
+  "version": "1.30.0"
 }

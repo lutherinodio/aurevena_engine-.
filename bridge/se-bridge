@@ -167,37 +167,57 @@ def ensure_rerank():
         return False
 
 
+def _shutdown_rerank():
+    global _rerank_proc
+    proc = _rerank_proc
+    _rerank_proc = None
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
 def rerank_task(payload):
     global _rerank_req_id, _rerank_proc
     with _rerank_lock:
-        if not ensure_rerank() or _rerank_proc is None:
-            return None
-        _rerank_req_id += 1
-        req_id = _rerank_req_id
-        payload["id"] = req_id
-        try:
-            _rerank_proc.stdin.write(json.dumps(payload) + "\n")
-            _rerank_proc.stdin.flush()
-        except (OSError, ValueError):
-            _rerank_proc = None
-            return None
-        deadline = time.time() + 22
-        while time.time() < deadline:
-            remaining = max(0.05, deadline - time.time())
-            ready, _, _ = select.select([_rerank_proc.stdout], [], [], remaining)
-            if not ready:
-                break
-            line = _rerank_proc.stdout.readline()
-            if not line:
-                _rerank_proc = None
+        for attempt in range(2):
+            if not ensure_rerank() or _rerank_proc is None:
                 return None
+            _rerank_req_id += 1
+            req_id = _rerank_req_id
+            payload["id"] = req_id
             try:
-                resp = json.loads(line)
-            except ValueError:
-                continue
-            if resp.get("id") != req_id:
-                continue
-            return resp
+                _rerank_proc.stdin.write(json.dumps(payload) + "\n")
+                _rerank_proc.stdin.flush()
+            except (OSError, ValueError):
+                _shutdown_rerank()
+                if attempt == 0:
+                    continue
+                return None
+            deadline = time.time() + 22
+            while time.time() < deadline:
+                remaining = max(0.05, deadline - time.time())
+                ready, _, _ = select.select([_rerank_proc.stdout], [], [], remaining)
+                if not ready:
+                    break
+                line = _rerank_proc.stdout.readline()
+                if not line:
+                    _shutdown_rerank()
+                    break
+                try:
+                    resp = json.loads(line)
+                except ValueError:
+                    continue
+                if resp.get("id") != req_id:
+                    continue
+                return resp
+            if _rerank_proc is not None or attempt > 0:
+                return None
         return None
 
 
@@ -608,11 +628,22 @@ def main():
     if not TOKEN:
         print("no token: create %s (or run --init)" % BRIDGE_JSON, file=sys.stderr, flush=True)
         sys.exit(1)
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+
+    class BridgeHTTPServer(ThreadingHTTPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    server = BridgeHTTPServer(("127.0.0.1", PORT), Handler)
     print("se-bridge listening on http://127.0.0.1:%d (capabilities: %s)" % (
         PORT, ",".join(current_capabilities())
     ), flush=True)
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        _shutdown_rerank()
 
 
 if __name__ == "__main__":
