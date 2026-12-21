@@ -61,7 +61,8 @@ assert.ok(wikiMd.includes('[YoRHa (Stage Play)](https://nier.fandom.com/wiki/YoR
 assert.ok(wikiMd.indexOf('## YoRHa (Infobox)') < wikiMd.indexOf('deployed in'), 'Infobox kept inline at top rather than appended after references');
 assert.ok(wikiMd.includes('[androids](https://nier.fandom.com/wiki/Android), deployed'), 'no stray space before comma');
 assert.ok(wikiMd.includes('*Hiryū* and [aji \\[K\\]](https://nier.fandom.com/wiki/Aji_%28K%29).[1]'), 'balanced italics, escaped brackets, compact citation ref');
-assert.equal((wikiMd.match(/\[2B\]/g) || []).length, 1, 'display:none duplicate and tiny icon stripped');
+assert.equal((wikiMd.match(/\[2B\]\(https:\/\/nier\.fandom\.com\/wiki\/2B\)/g) || []).length, 1, 'display:none duplicate text link stripped');
+assert.ok(wikiMd.includes('scale-to-width-down/400'), 'small thumbnail kept and upscaled for preview instead of stripped');
 const jaUnspaced = '1927年に日本初の地下鉄が開業した。焼き菓子レシピは関係ない。2004年に東京メトロが発足し9路線を運営する。';
 const jaDistilled = distillFallback('地下鉄 開業 東京メトロ 路線', jaUnspaced, 250);
 assert.ok(jaDistilled.includes('東京メトロ'), 'unspaced Japanese sentences split cleanly');

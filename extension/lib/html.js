@@ -127,6 +127,17 @@ function encodeMdUrl(url) {
   return String(url || '').replace(/\(/g, '%28').replace(/\)/g, '%29');
 }
 
+// Fandom thumbnail URLs carry the render width in the path
+// (/revision/latest/scale-to-width-down/NN). Tiny widths render as unreadable
+// specks in a Markdown preview, so raise them to a readable floor; larger
+// widths pass through unchanged.
+function upgradeThumbUrl(url) {
+  return String(url || '').replace(
+    /\/scale-to-width-down\/(\d+)(?=\?|$)/i,
+    (m, n) => '/scale-to-width-down/' + Math.max(Number(n), 400)
+  );
+}
+
 function escapeMdLabel(label) {
   return String(label || '').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
 }
@@ -147,14 +158,12 @@ function wrapInlineDelim(inner, delim) {
 }
 
 function isTinyIconImg(tag, srcAbs, alt) {
-  if (/scale-to-width-down\/(?:[1-8]?\d|90)(?:[?&"']|$)/i.test(srcAbs)) return true;
-  const wM = tag.match(/\bwidth=(?:"(\d+)"|'(\d+)'|(\d+))/i);
-  const hM = tag.match(/\bheight=(?:"(\d+)"|'(\d+)'|(\d+))/i);
-  const w = wM ? Number(wM[1] || wM[2] || wM[3]) : 0;
-  const h = hM ? Number(hM[1] || hM[2] || hM[3]) : 0;
-  if ((w > 0 && w <= 90) || (h > 0 && h <= 90)) return true;
-  if (/\bIcon\b$/i.test(alt) || /\b(?:wds-icon|mw-ui-icon|vector-icon)\b/i.test(tag)) return true;
-  return false;
+  // Only UI chrome (Fandom/Vector icon classes) is dropped here. Size- and
+  // name-based rules misfired on real wiki content: Fandom avatar files are
+  // named *_Icon.png and rendered as small thumbnails, so e.g. every YoRHa
+  // character portrait was stripped (2026-12-22). Small thumbnails are kept
+  // and upscaled by upgradeThumbUrl instead.
+  return /\b(?:wds-icon|mw-ui-icon|vector-icon)\b/i.test(tag);
 }
 
 function stripReferenceSups(html) {
@@ -207,7 +216,7 @@ function inlineMarkdown(fragment, baseUrl) {
     const altM = tag.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
     const alt = collapseWhitespace(decodeEntities((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '')).replace(/[\[\]]/g, '');
     if (isTinyIconImg(tag, abs, alt)) return '';
-    return alt ? ' ![' + alt + '](' + encodeMdUrl(abs) + ') ' : ' ';
+    return alt ? ' ![' + alt + '](' + encodeMdUrl(upgradeThumbUrl(abs)) + ') ' : ' ';
   });
   s = s.replace(/<img\b[^>]*>/gi, ' ');
   s = s.replace(/<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_, h1, h2, text) => {
@@ -294,7 +303,7 @@ function convertInfoboxes(html, baseUrl, collected) {
       const srcVal = img[1] !== undefined ? img[1] : img[2];
       const alt = ((img[0].match(/\balt=(?:"([^"]*)"|'([^']*)')/i) || [])[1] || '').replace(/[\[\]]/g, '');
       const src = absUrl(decodeEntities(srcVal), baseUrl);
-      if (/^https?:/i.test(src)) lines.push('![' + alt + '](' + encodeMdUrl(src) + ')', '');
+      if (/^https?:/i.test(src)) lines.push('![' + alt + '](' + encodeMdUrl(upgradeThumbUrl(src)) + ')', '');
     }
     const rows = [];
     const dataRe = /<div\b[^>]*pi-data\b[^>]*>\s*<h3\b[^>]*>([\s\S]*?)<\/h3>\s*<div\b[^>]*>([\s\S]*?)<\/div>/gi;
@@ -400,7 +409,7 @@ export function htmlToMarkdown(html, baseUrl) {
     const altM = tag.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
     const alt = ((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '').replace(/[\[\]]/g, '');
     if (isTinyIconImg(tag, abs, alt)) return '';
-    return '![' + alt + '](' + encodeMdUrl(abs) + ')';
+    return '![' + alt + '](' + encodeMdUrl(upgradeThumbUrl(abs)) + ')';
   });
   t = t.replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, q) => {
     return '\n> ' + inlineMarkdown(q, baseUrl).replace(/\n/g, '\n> ') + '\n';
@@ -427,7 +436,7 @@ export function htmlToMarkdown(html, baseUrl) {
       const altM = tag.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
       const alt = collapseWhitespace(decodeEntities((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '')).replace(/[\[\]]/g, '');
       if (isTinyIconImg(tag, abs, alt)) return '';
-      return alt ? ' ![' + alt + '](' + encodeMdUrl(abs) + ') ' : ' ';
+      return alt ? ' ![' + alt + '](' + encodeMdUrl(upgradeThumbUrl(abs)) + ') ' : ' ';
     });
     s = s.replace(/<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_, h1, h2, text) => {
       const href = h1 !== undefined ? h1 : h2;
