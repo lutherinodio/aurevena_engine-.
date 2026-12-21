@@ -23,7 +23,7 @@ Each user needs their **agent or setup script** to activate the local loopback b
 - **Never** pass raw `https://...` URLs to `search` (call `fetch_page`) or bare `@handle` strings (call `check_x`).
 - **Avoid filler padding & symbol bursts**: `"please tell me about X"` fails `[anomaly:filler-drowned]`; repeated `???` / `!!!!!` fails `[anomaly:symbol-noise]`.
 - **If rejected (`[anomaly:*]`)**: do not pad with filler (`+stuff`, `+please`) within 120 s (triggers bypass rejection). Add at least one concrete >=5-char/numeric term (e.g. `"benchmark"`, `"2026"`, `"architecture"`) or switch topics.
-- `max_results` is clamped `1-12` (default `12`; aliases `limit` / `num_results` work) and `fetch_top` is clamped `0-5`.
+- `max_results` is clamped `1-20` (default `10`; aliases `limit` / `num_results` work) and `fetch_top` is clamped `0-5`.
 - Use `merge: true` for multi-engine fusion.
 - Use `site:<wiki-or-wikidot-host>` (with or without query terms, or `map_site: true`, `map_limit`) to map pages across a wiki or Wikidot site via `site_map.paths[]`.
 - **WARNING — Do NOT pick specialized engines for general search**: leave `engines` omitted so general web search leads. Never pass `stackexchange`, `hacker-news`, `europepmc`, `wikipedia`, or `brave` for general web queries.

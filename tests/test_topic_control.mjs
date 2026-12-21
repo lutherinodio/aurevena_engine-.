@@ -157,6 +157,7 @@ await assert.rejects(
 const okRes = await callTool('search', { query: 'rust ownership borrow checker rules', engines: ['bing-rss'] });
 assert.equal(okRes.topic, 'rust');
 assert.equal(okRes.results[0].url, 'https://doc.rust-lang.org/ownership');
+assert.ok(okRes.results.every(r => r.age === undefined && r.source_engine !== 'ddg-browser' && r.source_engine !== 'ddg'), 'search output must omit age and ddg source_engine tags');
 const casinoRow = okRes.results.find(r => r.url.includes('slots.example.org'));
 assert.ok(casinoRow && casinoRow.flags && casinoRow.flags.includes('off-topic(gambling)'), 'off-topic SERP result must be flagged and demoted');
 

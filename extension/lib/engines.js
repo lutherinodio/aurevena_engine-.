@@ -29,9 +29,9 @@ export function pushResult(list, seen, item, maxResults) {
   const entry = {
     title: title,
     url: link,
-    snippet: snippet.length > 320 ? snippet.slice(0, 317).replace(/\s+\S*$/, '') + '…' : snippet,
-    age: typeof item.age === 'string' ? item.age.trim() : ''
+    snippet: snippet.length > 320 ? snippet.slice(0, 317).replace(/\s+\S*$/, '') + '…' : snippet
   };
+  if (typeof item.age === 'string' && item.age.trim()) entry.age = item.age.trim();
   if (typeof item.date === 'string' && item.date.trim()) entry.date = item.date.trim();
   if (Array.isArray(item.sitelinks)) {
     const links = item.sitelinks.filter(s => s && typeof s.title === 'string' && typeof s.url === 'string'
@@ -81,7 +81,8 @@ export function rrfMerge(lists, maxResults, customWeights) {
     .slice(0, maxResults)
     .map(key => {
       const r = best.get(key);
-      const out = { title: r.title, url: r.url, snippet: r.snippet, age: r.age || '', source_engine: r.source_engine || '' };
+      const out = { title: r.title, url: r.url, snippet: r.snippet, source_engine: r.source_engine || '' };
+      if (r.age) out.age = r.age;
       if (r.date) out.date = r.date;
       if (Array.isArray(r.sitelinks) && r.sitelinks.length > 0) out.sitelinks = r.sitelinks;
       if (r.publisher_url) out.publisher_url = r.publisher_url;
@@ -785,7 +786,7 @@ async function fetchSiteIndex(siteInfo) {
 }
 
 export async function discoverSitePages(siteFilter, queryTerms, opts) {
-  const maxResults = (opts && opts.maxResults) || 12;
+  const maxResults = (opts && opts.maxResults) || 10;
   const mapLimit = (opts && opts.mapLimit) || 200;
   const allowGenericSitemap = !!(opts && opts.allowGenericSitemap);
   const host = String(siteFilter || '').toLowerCase().replace(/^www\./, '');

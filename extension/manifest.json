@@ -15,7 +15,7 @@
   "manifest_version": 3,
   "mcp_tools": [
     {
-      "description": "Search the web or news in any language. Leave `engines` omitted for general queries — do NOT select `stackexchange`, `hacker-news`, `europepmc`, `wikipedia`, or `brave` for general search. Returns ranked results with dates, snippets, and trust flags; supports `lang`, `freshness` (day|week|month|year), `news`, `merge` (multi-engine fusion), `fetch_top` (0-5 inline Markdown extracts), `verify` (redirect resolution), `map_site`/`map_limit` (site-wide page mapping via `site:`), and optional `context` (<=300 chars, ranking only). Operators (`site:`, `-term`) route to supporting engines; `site:<wiki-or-wikidot>` automatically discovers pages and emits compact `site_map.paths[]`.",
+      "description": "Search the web or news in any language. Leave `engines` omitted for general queries — do NOT select `stackexchange`, `hacker-news`, `europepmc`, `wikipedia`, or `brave` for general search. Returns ranked results with dates, snippets, and trust flags; supports `lang`, `freshness` (day|week|month|year), `news`, `merge` (multi-engine fusion), `fetch_top` (0-5 inline Markdown extracts), `verify` (redirect resolution), `map_site`/`map_limit` (site-wide page mapping via `site:`), and optional `context` (\u003c=300 chars, ranking only). Operators (`site:`, `-term`) route to supporting engines; `site:\u003cwiki-or-wikidot\u003e` automatically discovers pages and emits compact `site_map.paths[]`.",
       "inputSchema": {
         "properties": {
           "content_chars": {
@@ -62,13 +62,6 @@
             "maxLength": 8,
             "type": "string"
           },
-          "max_results": {
-            "default": 12,
-            "description": "Maximum results to return (clamped to 1-12; default 12).",
-            "maximum": 12,
-            "minimum": 1,
-            "type": "integer"
-          },
           "map_limit": {
             "default": 200,
             "description": "Maximum paths to include in `site_map.paths[]` when mapping a wiki or site (1-500; default 200).",
@@ -78,8 +71,15 @@
           },
           "map_site": {
             "default": false,
-            "description": "When using `site:<host>`, also fetch that site's sitemap/page index and return `site_map.paths[]` (automatically enabled for wikis and Wikidot sites).",
+            "description": "When using `site:\u003chost\u003e`, also fetch that site's sitemap/page index and return `site_map.paths[]` (automatically enabled for wikis and Wikidot sites).",
             "type": "boolean"
+          },
+          "max_results": {
+            "default": 10,
+            "description": "Maximum results to return (clamped to 1-20; default 10).",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
           },
           "merge": {
             "type": "boolean"

@@ -358,7 +358,7 @@ async function buildNewsValue(newsOut, query, lang, verify, trustMap, context, f
   if (flaggedNews.length > 0) {
     taggedNews = taggedNews.slice().sort((a, b) => ((a.flags && a.flags.length) ? 1 : 0) - ((b.flags && b.flags.length) ? 1 : 0));
   }
-  stripDdgSourceTags(taggedNews);
+  cleanOutputResults(taggedNews);
   const value = {
     query: query,
     engine: newsOut.engine,
@@ -380,10 +380,12 @@ async function buildNewsValue(newsOut, query, lang, verify, trustMap, context, f
   return value;
 }
 
-function stripDdgSourceTags(results) {
+function cleanOutputResults(results) {
   if (!Array.isArray(results)) return results;
   for (const r of results) {
-    if (r && (r.source_engine === 'ddg' || r.source_engine === 'ddg-browser')) delete r.source_engine;
+    if (!r) continue;
+    delete r.age;
+    if (r.source_engine === 'ddg' || r.source_engine === 'ddg-browser') delete r.source_engine;
   }
   return results;
 }
@@ -398,7 +400,7 @@ export async function executeSearch(args, validatedQuery) {
   // engines (ddg, brave, bing-rss) keep the original.
   const apiKwQuery = distillLongQuery(stripSearchOperators(query)) || query;
   const rawMax = args && (args.max_results !== undefined ? args.max_results : (args.limit !== undefined ? args.limit : args.num_results));
-  const maxResults = clampInt(rawMax, 12, 1, 12, 'max_results');
+  const maxResults = clampInt(rawMax, 10, 1, 20, 'max_results');
   const mapSite = !!(args && (args.map_site === true || args.mapSite === true));
   const mapLimit = clampInt(args && args.map_limit, 200, 1, 500, 'map_limit');
   const siteFilter = parseQueryParts(query).siteFilter;
@@ -458,7 +460,7 @@ export async function executeSearch(args, validatedQuery) {
   }
 
   const startedAt = Date.now();
-  const poolSize = Math.min(18, Math.max(maxResults * 2, 14));
+  const poolSize = Math.min(24, Math.max(maxResults * 2, 20));
   const explicitBrave = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('brave'));
   const siteInfo = siteFilter ? classifySiteHost(siteFilter) : null;
   const siteDiscoveryTerms = siteFilter ? stripSearchOperators(query) : '';
@@ -630,29 +632,28 @@ export async function executeSearch(args, validatedQuery) {
       }
     } catch (e) { /* keep existing results */ }
   }
-  if (!merge && !siteFilter && (!engFilter || !engFilter.explicit) && results.length > 0 && (cleanPrimaryCount < Math.min(4, maxResults) || results.length < Math.min(4, maxResults))) {
-    // Wikipedia first: general-knowledge rescue fits any thin query; Europe
-    // PMC is biomedical-specialist and its rows must clear the >=2-token gate.
-    const augCandidates = nonAsciiQuery ? ['wikipedia'] : ['wikipedia', 'europepmc'];
+  if (!merge && !siteFilter && (!engFilter || !engFilter.explicit) && results.length > 0 && (cleanPrimaryCount < Math.min(4, maxResults) || results.length < Math.min(10, maxResults))) {
+    // Fill short SERPs up to maxResults (default 10) using bing-rss / Wikipedia / Europe PMC.
+    const augCandidates = nonAsciiQuery ? ['wikipedia', 'bing-rss'] : ['bing-rss', 'wikipedia', 'europepmc'];
     for (const augName of augCandidates) {
+      if (results.length >= maxResults && cleanPrimaryCount >= Math.min(4, maxResults)) break;
       if (engine === augName || (engFilter && !engFilter.allowed.includes(augName))) continue;
       try {
         await engineGap(augName);
         const extra = augName === 'europepmc'
           ? await searchEuropePmc(apiKwQuery, maxResults, freshness)
-          : await searchWikipedia(apiKwQuery, maxResults, lang);
+          : (augName === 'bing-rss'
+            ? await searchBingRss(kwQuery, maxResults)
+            : await searchWikipedia(apiKwQuery, maxResults, lang));
         if (Array.isArray(extra) && extra.length > 0) {
-          // Topical engines may match nothing on off-domain queries; only
-          // rows sharing >=2 core query tokens earn a slot, and a single
-          // surviving row is noise, not a rescue — require a pair.
           const taggedExtra = extra.slice(0, maxResults)
             .map(r => Object.assign({ source_engine: augName }, r))
             .filter(r => filterByCoreTokens([r], query).length > 0);
           if (taggedExtra.length >= 2) {
             const sortedPrev = results.slice().sort((a, b) => ((a.flags && a.flags.length) ? 1 : 0) - ((b.flags && b.flags.length) ? 1 : 0));
             results = rrfMerge([sortedPrev, taggedExtra], maxResults);
-            engine = engine + '+' + augName;
-            break;
+            if (!engine.split('+').includes(augName)) engine = engine + '+' + augName;
+            cleanPrimaryCount = results.filter(r => !r.flags || r.flags.length === 0).length;
           }
         }
       } catch (e) { /* try next fallback */ }
@@ -685,7 +686,6 @@ export async function executeSearch(args, validatedQuery) {
           title: meta.title,
           url: meta.u,
           snippet: '[from your pages · ' + meta.host + '] ' + (meta.excerpt || '').slice(0, 180),
-          age: '',
           source_engine: 'local-pages',
           publisher_url: meta.u
         });
@@ -784,7 +784,7 @@ export async function executeSearch(args, validatedQuery) {
     throw new Error('search failed on all engines: ' + (errors.length ? errors.join(' | ') : '0 results'));
   }
 
-  stripDdgSourceTags(results);
+  cleanOutputResults(results);
   const value = {
     query: query,
     engine: engine,
