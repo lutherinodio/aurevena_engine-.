@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { webcrypto } from 'node:crypto';
+
+const extDir = process.env.SE_EXT_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../extension');
+const storageData = {};
+let messageHandler = null;
+
+const sandbox = {
+  console, setTimeout, clearTimeout, setInterval, clearInterval,
+  URL, URLSearchParams, TextEncoder, TextDecoder, Blob, FormData,
+  Request, Response, Headers, AbortController, AbortSignal,
+  crypto: webcrypto, performance, structuredClone, atob, btoa,
+  Event, EventTarget, MessageEvent,
+  navigator: { userAgent: 'TestHost/1.0', language: 'en', languages: ['en'] },
+  location: new URL('http://127.0.0.1/worker.js'),
+  fetch: async (url) => {
+    const u = String(url);
+    if (u === 'https://japan-backrooms-wiki.wikidot.com/sitemap.xml') {
+      return new Response(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://japan-backrooms-wiki.wikidot.com/component:theme</loc><lastmod>2026-01-01</lastmod></url>
+  <url><loc>https://japan-backrooms-wiki.wikidot.com/level-0</loc><lastmod>2026-10-01</lastmod></url>
+  <url><loc>https://japan-backrooms-wiki.wikidot.com/level-5-n</loc><lastmod>2026-12-01</lastmod></url>
+  <url><loc>https://japan-backrooms-wiki.wikidot.com/danger-5-list</loc><lastmod>2026-12-10</lastmod></url>
+</urlset>`, { status: 200, headers: { 'content-type': 'application/xml' } });
+    }
+    if (u.startsWith('https://meta.miraheze.org/w/api.php')) {
+      if (u.includes('list=allpages')) {
+        return new Response(JSON.stringify({
+          query: {
+            allpages: [
+              { pageid: 1, ns: 0, title: 'Miraheze' },
+              { pageid: 2, ns: 0, title: 'Stewards' },
+              { pageid: 3, ns: 0, title: 'FAQ' }
+            ]
+          }
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (u.includes('list=search')) {
+        return new Response(JSON.stringify({
+          query: {
+            search: [
+              { title: 'Stewards', snippet: 'Global stewards manage permissions.', timestamp: '2026-12-01T00:00:00Z' }
+            ]
+          }
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+    }
+    if (u === 'https://hub.example.org/index') {
+      const anchors = Array.from({ length: 80 }, (_, i) => `<a href="https://hub.example.org/page-${i}">Page ${i}</a>`).join(' ');
+      return new Response(`<!doctype html><html><head><title>Hub Index</title></head><body><main>${anchors}<p>${'Hub directory listing of wiki pages. '.repeat(12)}</p></main></body></html>`, {
+        status: 200, headers: { 'content-type': 'text/html' }
+      });
+    }
+    throw new Error('unexpected fetch: ' + u);
+  },
+  chrome: {
+    runtime: {
+      onMessage: { addListener: fn => { messageHandler = fn; } },
+      onInstalled: { addListener: () => {} },
+      onStartup: { addListener: () => {} }
+    },
+    storage: {
+      local: {
+        get: async keys => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          const out = {};
+          for (const k of list) if (k in storageData) out[k] = storageData[k];
+          return out;
+        },
+        set: async obj => { Object.assign(storageData, obj); },
+        remove: async keys => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          for (const k of list) delete storageData[k];
+        }
+      }
+    },
+    tabs: { query: async () => [], create: async () => { throw new Error('no tab'); }, remove: async () => {} },
+    antigem: { readFile: async () => { throw new Error('ENOENT'); } }
+  }
+};
+sandbox.self = sandbox;
+sandbox.globalThis = sandbox;
+
+const context = vm.createContext(sandbox);
+const modules = new Map();
+const load = async file => {
+  const full = path.resolve(extDir, file);
+  if (modules.has(full)) return modules.get(full);
+  const mod = new vm.SourceTextModule(fs.readFileSync(full, 'utf8'), {
+    context, identifier: full, initializeImportMeta: meta => { meta.url = pathToFileURL(full).href; }
+  });
+  modules.set(full, mod);
+  return mod;
+};
+const linker = (specifier, ref) => load(path.relative(extDir, path.resolve(path.dirname(ref.identifier), specifier)));
+const workerMod = await load('worker.js');
+await workerMod.link(linker);
+await workerMod.evaluate();
+
+const callTool = (tool, args) => new Promise((resolve, reject) => {
+  messageHandler({ type: 'mcp_tool_call', tool, args }, {}, res => {
+    if (res && res.isError) reject(new Error(res.content[0].text));
+    else resolve(res);
+  });
+});
+
+// 1. Bare site:wikidot query maps entire site & puts content pages ahead of component:
+const wikidotMap = await callTool('search', { query: 'site:japan-backrooms-wiki.wikidot.com', map_limit: 10 });
+assert.equal(wikidotMap.site_map.kind, 'wikidot-sitemap');
+assert.equal(wikidotMap.site_map.total_urls, 4);
+assert.ok(!wikidotMap.results[0].url.includes('component:theme'), 'utility page must sort after content pages');
+
+// 2. Site-scoped CJK short query passes validation (previously rejected sparse-cjk)
+const cjkSite = await callTool('search', { query: 'site:japan-backrooms-wiki.wikidot.com 危険度5 階層' });
+assert.ok(cjkSite.site_map && cjkSite.site_map.paths.length === 4);
+
+// 3. Site-scoped MediaWiki query returns wiki-api search + allpages site_map
+const mwSearch = await callTool('search', { query: 'site:meta.miraheze.org stewards' });
+assert.equal(mwSearch.site_map.kind, 'mediawiki-api');
+assert.equal(mwSearch.site_map.total_urls, 3);
+assert.ok(mwSearch.results.some(r => r.title === 'Stewards'));
+
+// 4. fetch_page include_links:true returns >30 links (80 here, cap 200)
+const hub = await callTool('fetch_page', { url: 'https://hub.example.org/index', include_links: true });
+assert.equal(hub.links.length, 80);
+
+console.log('ALL_SITE_DISCOVERY_TESTS_PASSED');

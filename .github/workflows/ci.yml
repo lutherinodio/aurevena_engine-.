@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Syntax checks
+        run: |
+          node --check extension/worker.js
+          for f in extension/lib/*.js; do node --check "$f"; done
+          python3 -m py_compile bridge/se-bridge bridge/rerank_server.py
+
+      - name: Run unit tests
+        env:
+          SE_EXT_DIR: ${{ github.workspace }}/extension
+        run: |
+          for t in tests/test_*.mjs; do
+            echo "=== $t ==="
+            node --experimental-vm-modules "$t"
+          done

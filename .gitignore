@@ -1,0 +1,21 @@
+# Runtime secrets & owner configuration
+bridge.json
+policy.json
+distrust.json
+*.key
+*.pem
+.env
+
+# Downloaded binaries & blocklists (fetched during setup)
+bridge/models/
+*.onnx
+vocab.txt
+extension/data/hagezi-multi.txt
+
+# Python & Node artifacts
+__pycache__/
+*.pyc
+node_modules/
+*.log
+*.tar.gz
+.DS_Store

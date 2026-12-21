@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { webcrypto } from 'node:crypto';
+
+const extDir = process.env.SE_EXT_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../extension');
+const storageData = {};
+let messageHandler = null;
+let bridgeFetchCalls = [];
+let bridgePdfCalls = [];
+
+const sandbox = {
+  console, setTimeout, clearTimeout, setInterval, clearInterval,
+  URL, URLSearchParams, TextEncoder, TextDecoder, Blob, FormData,
+  Request, Response, Headers, AbortController, AbortSignal,
+  crypto: webcrypto, performance, structuredClone, atob, btoa,
+  Event, EventTarget, MessageEvent,
+  navigator: { userAgent: 'TestHost/1.0', language: 'en', languages: ['en'] },
+  location: new URL('http://127.0.0.1/worker.js'),
+  fetch: async (url, opts) => {
+    const u = String(url);
+    if (u === 'http://127.0.0.1:8771/fetch') {
+      const payload = JSON.parse(opts.body);
+      bridgeFetchCalls.push(payload.url);
+      if (payload.url.includes('miraheze.org')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          url: payload.url,
+          status: 200,
+          content_type: 'application/json',
+          headers: {},
+          body: JSON.stringify({
+            parse: {
+              title: 'Backrooms Wiki Page',
+              text: '<div class="mw-parser-output"><p>' + 'Backrooms lore and level survival guide details. '.repeat(12) + '</p></div>'
+            }
+          })
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (payload.url === 'https://gated.example.com/article') {
+        return new Response(JSON.stringify({
+          ok: true,
+          url: 'https://gated.example.com/article',
+          status: 200,
+          content_type: 'text/html; charset=utf-8',
+          headers: {},
+          body: '<!doctype html><html lang="en"><head><title>TLS Gated Article</title></head><body><main><h1>TLS Gated Article</h1><p>' + 'Substantive article prose recovered via TLS fingerprint impersonation. '.repeat(12) + '</p></main></body></html>'
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (payload.url === 'https://captcha.example.com/blocked') {
+        return new Response(JSON.stringify({
+          ok: true,
+          url: payload.url,
+          status: 200,
+          content_type: 'text/html',
+          headers: { 'cf-mitigated': 'challenge' },
+          body: '<html><head><title>Just a moment...</title></head><body><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></body></html>'
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ ok: false, error: 'not found' }), { status: 502 });
+    }
+    if (u === 'http://127.0.0.1:8771/embed') {
+      const payload = JSON.parse(opts.body);
+      return new Response(JSON.stringify({ ok: true, vectors: payload.texts.map(() => Array(384).fill(0)) }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
+    if (u === 'http://127.0.0.1:8771/extract/pdf') {
+      const payload = JSON.parse(opts.body);
+      bridgePdfCalls.push(payload.url);
+      return new Response(JSON.stringify({
+        ok: true,
+        url: payload.url,
+        title: 'Recovered PDF',
+        pages: 3,
+        pages_extracted: 3,
+        text: 'Extracted PDF text content. '.repeat(20)
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (u.includes('miraheze.org') || u === 'https://gated.example.com/article' || u === 'https://gated.example.com/paper.pdf') {
+      return new Response('Forbidden', { status: 403, headers: { 'content-type': 'text/html' } });
+    }
+    if (u === 'https://captcha.example.com/blocked') {
+      return new Response('Checking your browser before accessing', { status: 403, headers: { 'content-type': 'text/html', 'cf-mitigated': 'challenge' } });
+    }
+    throw new Error('unexpected fetch: ' + u);
+  },
+  chrome: {
+    runtime: {
+      onMessage: { addListener: fn => { messageHandler = fn; } },
+      onInstalled: { addListener: () => {} },
+      onStartup: { addListener: () => {} }
+    },
+    storage: {
+      local: {
+        get: async keys => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          const out = {};
+          for (const k of list) if (k in storageData) out[k] = storageData[k];
+          return out;
+        },
+        set: async obj => { Object.assign(storageData, obj); },
+        remove: async keys => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          for (const k of list) delete storageData[k];
+        }
+      }
+    },
+    tabs: {
+      query: async () => [],
+      create: async () => { throw new Error('no tab in unit test'); },
+      remove: async () => {}
+    },
+    antigem: {
+      readFile: async ({ path: p }) => {
+        if (p === '~/.search-engine/bridge.json') {
+          return JSON.stringify({ url: 'http://127.0.0.1:8771', token: 'test-token' });
+        }
+        throw new Error('ENOENT');
+      }
+    }
+  }
+};
+sandbox.self = sandbox;
+sandbox.globalThis = sandbox;
+
+const context = vm.createContext(sandbox);
+const modules = new Map();
+const load = async file => {
+  const full = path.resolve(extDir, file);
+  if (modules.has(full)) return modules.get(full);
+  const mod = new vm.SourceTextModule(fs.readFileSync(full, 'utf8'), {
+    context, identifier: full, initializeImportMeta: meta => { meta.url = pathToFileURL(full).href; }
+  });
+  modules.set(full, mod);
+  return mod;
+};
+const linker = (specifier, ref) => load(path.relative(extDir, path.resolve(path.dirname(ref.identifier), specifier)));
+const workerMod = await load('worker.js');
+await workerMod.link(linker);
+await workerMod.evaluate();
+
+const callTool = (tool, args) => new Promise((resolve, reject) => {
+  messageHandler({ type: 'mcp_tool_call', tool, args }, {}, res => {
+    if (res && res.isError) reject(new Error(res.content[0].text));
+    else resolve(res);
+  });
+});
+
+// 1. 403 HTML recovered via /fetch bridge TLS fallback
+bridgeFetchCalls = [];
+const tlsDoc = await callTool('fetch_page', { url: 'https://gated.example.com/article' });
+assert.equal(tlsDoc.source, 'bridge-tls');
+assert.equal(tlsDoc.title, 'TLS Gated Article');
+assert.ok(tlsDoc.text.includes('TLS fingerprint impersonation'));
+assert.equal(bridgeFetchCalls.length, 1);
+
+// 2. MediaWiki 403 API recovered via httpTextWithTlsFallback
+bridgeFetchCalls = [];
+const mwDoc = await callTool('fetch_page', { url: 'https://test.miraheze.org/wiki/Level_0' });
+assert.equal(mwDoc.source, 'mediawiki-markdown');
+assert.equal(mwDoc.title, 'Backrooms Wiki Page');
+assert.ok(mwDoc.text.includes('Backrooms lore'));
+assert.equal(bridgeFetchCalls.length, 1);
+
+// 3. 403 .pdf recovered via /extract/pdf
+bridgePdfCalls = [];
+const pdfDoc = await callTool('fetch_page', { url: 'https://gated.example.com/paper.pdf' });
+assert.equal(pdfDoc.source, 'python-pdf');
+console.log("T3 OK"); assert.equal(pdfDoc.title, 'Recovered PDF');
+assert.equal(bridgePdfCalls.length, 1);
+
+// 4. CAPTCHA gate returned by /fetch is still rejected honestly
+await assert.rejects(
+  () => callTool('fetch_page', { url: 'https://captcha.example.com/blocked' }),
+  /anti-bot\/CAPTCHA gate/
+);
+
+console.log('ALL_FETCH_IMPROVEMENT_TESTS_PASSED');

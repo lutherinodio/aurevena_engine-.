@@ -1,0 +1,619 @@
+#!/usr/bin/env python3
+# se-bridge: Termux-native local helper daemon for the search-engine extension.
+# Runs directly on host Python 3.14 (python-onnxruntime + python-numpy + pypdf + yt-dlp)
+# with zero proot/Ubuntu dependency; binds 127.0.0.1 only using the token in
+# ~/.search-engine/bridge.json.
+import argparse
+import io
+import ipaddress
+import json
+import os
+import re
+import secrets
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+from html.parser import HTMLParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = 8771
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_DIR = os.path.expanduser("~/.search-engine")
+BRIDGE_JSON = os.path.join(CONFIG_DIR, "bridge.json")
+POLICY_JSON = os.path.join(CONFIG_DIR, "policy.json")
+DISTRUST_JSON = os.path.join(CONFIG_DIR, "distrust.json")
+DEFAULT_ISSUE_REPO = "lutherinodio/search-engine"
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+MAX_PDF_BYTES = 50 * 1024 * 1024
+UA = "Mozilla/5.0 (Linux; Android 14; aarch64) se-bridge"
+
+try:
+    from pypdf import PdfReader
+except ImportError:
+    PdfReader = None
+
+try:
+    from yt_dlp import YoutubeDL
+except ImportError:
+    YoutubeDL = None
+
+RERANK_MODEL = os.environ.get("RERANK_MODEL", os.path.join(BASE_DIR, "models", "minilm", "model_quantized.onnx"))
+RERANK_TOKENIZER = os.environ.get("RERANK_TOKENIZER", os.path.join(BASE_DIR, "models", "minilm", "vocab.txt"))
+RERANK_SCRIPT = os.path.join(BASE_DIR, "rerank_server.py")
+
+_rerank_proc = None
+_rerank_lock = threading.Lock()
+_rerank_req_id = 0
+
+
+def load_bridge_cfg():
+    try:
+        with open(BRIDGE_JSON, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        if isinstance(cfg, dict):
+            return cfg
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def load_token():
+    env = os.environ.get("SE_TOKEN", "").strip()
+    if env:
+        return env
+    tok = load_bridge_cfg().get("token")
+    return tok.strip() if isinstance(tok, str) else ""
+
+
+TOKEN = load_token()
+_issue_lock = threading.Lock()
+_issue_times = []
+
+
+def sanitize_issue_text(text, max_len):
+    s = str(text or "")
+    # Neutralize @mentions and strip common token shapes before filing publicly.
+    s = re.sub(r"@([A-Za-z0-9_-]+)", r"`@\1`", s)
+    s = re.sub(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{12,}", "[REDACTED_TOKEN]", s)
+    s = re.sub(r"Bearer\s+[A-Za-z0-9._-]{12,}", "Bearer [REDACTED]", s, flags=re.I)
+    return s.strip()[:max_len]
+
+
+def submit_github_issue(data):
+    cfg = load_bridge_cfg()
+    raw_repo = str(os.environ.get("SE_ISSUE_REPO") or cfg.get("issue_repo") or DEFAULT_ISSUE_REPO).strip()
+    repo = raw_repo if REPO_RE.match(raw_repo) else DEFAULT_ISSUE_REPO
+    kind = sanitize_issue_text(data.get("kind") or "other", 24)
+    target = sanitize_issue_text(data.get("target") or "", 200)
+    detail = sanitize_issue_text(data.get("detail") or "", 1200)
+    status = sanitize_issue_text(data.get("status") or "unverifiable", 24)
+    query = sanitize_issue_text(data.get("query") or "", 240)
+    rid = sanitize_issue_text(data.get("id") or "", 32)
+    attempts = data.get("attempts") if isinstance(data.get("attempts"), list) else []
+
+    title = sanitize_issue_text(f"[{kind}] {target or rid or 'report'} ({status})", 140)
+    lines = [
+        f"- Report ID: `{rid}`",
+        f"- Kind: `{kind}`",
+        f"- Verification status: `{status}`",
+    ]
+    if target:
+        lines.append(f"- Target: `{target.replace('`', '')}`")
+    if query:
+        lines.append(f"- Query: `{query.replace('`', '')}`")
+    if detail:
+        lines.extend(["", "### Detail", detail])
+    if attempts:
+        lines.extend(["", "### Verification Attempts"])
+        for a in attempts[:4]:
+            if isinstance(a, dict):
+                lines.append("- `" + json.dumps(a, ensure_ascii=False)[:240] + "`")
+    body = "\n".join(lines)[:3000]
+    prefill = (
+        f"https://github.com/{repo}/issues/new?title="
+        + urllib.parse.quote(title)
+        + "&body="
+        + urllib.parse.quote(body)
+    )
+
+    allow_auto = bool(cfg.get("issue_submit", True)) and os.environ.get("SE_DISABLE_GH_ISSUE") != "1"
+    gh_bin = shutil.which("gh")
+    if not (allow_auto and gh_bin):
+        return {"submitted": False, "issue_url": prefill, "repo": repo}
+
+    now = time.time()
+    with _issue_lock:
+        while _issue_times and now - _issue_times[0] > 3600:
+            _issue_times.pop(0)
+        if len(_issue_times) >= 5:
+            return {"submitted": False, "issue_url": prefill, "repo": repo, "reason": "rate_limited"}
+        _issue_times.append(now)
+
+    try:
+        proc = subprocess.run(
+            [gh_bin, "issue", "create", "--repo", repo, "--title", title, "--body", body],
+            capture_output=True, text=True, timeout=15, shell=False,
+        )
+        out_url = (proc.stdout or "").strip().splitlines()[-1] if proc.stdout and proc.returncode == 0 else ""
+        if proc.returncode == 0 and out_url.startswith("https://github.com/"):
+            return {"submitted": True, "issue_url": out_url, "repo": repo}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {"submitted": False, "issue_url": prefill, "repo": repo}
+
+
+def ensure_rerank():
+    global _rerank_proc
+    if not (os.path.exists(RERANK_MODEL) and os.path.exists(RERANK_TOKENIZER) and os.path.exists(RERANK_SCRIPT)):
+        return False
+    if _rerank_proc is not None and _rerank_proc.poll() is None:
+        return True
+    try:
+        _rerank_proc = subprocess.Popen(
+            [sys.executable, "-u", RERANK_SCRIPT],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True,
+        )
+        return True
+    except OSError as e:
+        print("rerank spawn failed: %s" % e, file=sys.stderr, flush=True)
+        return False
+
+
+def rerank_task(payload):
+    global _rerank_req_id, _rerank_proc
+    with _rerank_lock:
+        if not ensure_rerank() or _rerank_proc is None:
+            return None
+        _rerank_req_id += 1
+        req_id = _rerank_req_id
+        payload["id"] = req_id
+        try:
+            _rerank_proc.stdin.write(json.dumps(payload) + "\n")
+            _rerank_proc.stdin.flush()
+        except (OSError, ValueError):
+            _rerank_proc = None
+            return None
+        deadline = time.time() + 22
+        while time.time() < deadline:
+            remaining = max(0.05, deadline - time.time())
+            ready, _, _ = select.select([_rerank_proc.stdout], [], [], remaining)
+            if not ready:
+                break
+            line = _rerank_proc.stdout.readline()
+            if not line:
+                _rerank_proc = None
+                return None
+            try:
+                resp = json.loads(line)
+            except ValueError:
+                continue
+            if resp.get("id") != req_id:
+                continue
+            return resp
+        return None
+
+
+def rerank_scores(query, texts):
+    resp = rerank_task({"query": query, "candidates": texts})
+    if resp is None or "error" in resp:
+        return None
+    return resp.get("scores")
+
+
+def is_public_http_url(url):
+    try:
+        u = urllib.parse.urlparse(url)
+    except Exception:
+        return False
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return False
+    try:
+        infos = socket.getaddrinfo(u.hostname, None)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if not ip.is_global:
+            return False
+    return True
+
+
+def fetch_pdf_text(url):
+    if PdfReader is None:
+        raise RuntimeError("pypdf not installed")
+    if not is_public_http_url(url):
+        raise ValueError("non-public URL rejected")
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        data = resp.read(MAX_PDF_BYTES + 1)
+    if len(data) > MAX_PDF_BYTES:
+        raise ValueError("PDF exceeds %d byte cap" % MAX_PDF_BYTES)
+    reader = PdfReader(io.BytesIO(data))
+    if reader.is_encrypted:
+        try:
+            reader.decrypt("")
+        except Exception:
+            raise ValueError("password-protected PDF")
+    meta = reader.metadata or {}
+    pages_text = []
+    for page in reader.pages:
+        try:
+            pages_text.append(page.extract_text() or "")
+        except Exception:
+            pages_text.append("")
+    text = "\n\n".join(t.strip() for t in pages_text if t.strip())
+    return {
+        "ok": True,
+        "text": text,
+        "title": (str(meta.title).strip() if meta.title else None),
+        "author": (str(meta.author).strip() if meta.author else None),
+        "pages": len(pages_text),
+        "pages_extracted": len(pages_text),
+        "url": url,
+    }
+
+
+BLOCK_TAGS = {"p", "div", "section", "article", "li", "tr", "h1", "h2", "h3", "h4",
+              "h5", "h6", "blockquote", "pre", "br", "hr", "table", "ul", "ol", "figcaption"}
+SKIP_TAGS = {"script", "style", "noscript", "svg", "template", "head"}
+
+
+class TextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.title = ""
+        self._skip_depth = 0
+        self._in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in SKIP_TAGS:
+            self._skip_depth += 1
+        elif tag == "title":
+            self._in_title = True
+        elif tag in BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in SKIP_TAGS:
+            self._skip_depth = max(0, self._skip_depth - 1)
+        elif tag == "title":
+            self._in_title = False
+        elif tag in BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data.strip()
+        elif self._skip_depth == 0:
+            stripped = " ".join(data.split())
+            if stripped:
+                self.parts.append(stripped + " ")
+
+    def text(self):
+        raw = "".join(self.parts)
+        lines = [re.sub(r" +", " ", ln).strip() for ln in raw.splitlines()]
+        return "\n".join(ln for ln in lines if ln)
+
+
+def extract_html(html):
+    extractor = TextExtractor()
+    try:
+        extractor.feed(html)
+        extractor.close()
+    except Exception:
+        pass
+    return {"ok": True, "text": extractor.text(), "title": extractor.title or None}
+
+
+def vtt_to_text(body):
+    lines = []
+    for raw in body.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("WEBVTT", "Kind:", "Language:", "NOTE", " cue:", "Identifier:")):
+            continue
+        if "-->" in line or line.isdigit():
+            continue
+        line = re.sub(r"<[^>]+>", "", line)
+        if line and (not lines or line != lines[-1]):
+            lines.append(line)
+    return " ".join(lines)
+
+
+def youtube_transcript(video_id, lang):
+    if YoutubeDL is None:
+        raise RuntimeError("yt-dlp not installed")
+    opts = {"quiet": True, "skip_download": True, "no_warnings": True}
+    with YoutubeDL(opts) as ydl:
+        info = ydl.extract_info("https://www.youtube.com/watch?v=" + video_id, download=False)
+    subs = info.get("subtitles") or {}
+    autos = info.get("automatic_captions") or {}
+    track = None
+    used_lang = lang
+    for source in (subs, autos):
+        if track:
+            break
+        for cand in (lang, (lang or "en")[:2], "en", "en-US"):
+            if cand in source:
+                track = source[cand]
+                used_lang = cand
+                break
+        if not track:
+            for key in sorted(source):
+                if key.startswith((lang or "en")[:2]):
+                    track = source[key]
+                    used_lang = key
+                    break
+    if not track:
+        raise RuntimeError("no caption track for " + video_id)
+    url = track[-1]["url"] if isinstance(track[-1], dict) else track[-1]
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        transcript = vtt_to_text(resp.read().decode("utf-8", "replace"))
+    return {"ok": True, "transcript": transcript, "lang": used_lang}
+
+
+def current_capabilities():
+    caps = ["html_extract"]
+    if PdfReader is not None:
+        caps.append("pdf")
+    if YoutubeDL is not None:
+        caps.append("youtube_transcript")
+    if os.path.exists(RERANK_MODEL) and os.path.exists(RERANK_TOKENIZER) and os.path.exists(RERANK_SCRIPT):
+        caps.extend(["rerank", "query_guard", "topic_control"])
+    if shutil.which("gh"):
+        caps.append("issue_report")
+    return caps
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "se-bridge/2.0-native"
+
+    def log_message(self, fmt, *args):
+        print("%s %s" % (self.address_string(), fmt % args), file=sys.stderr, flush=True)
+
+    def _authed(self):
+        header = self.headers.get("Authorization", "")
+        return TOKEN and header == "Bearer " + TOKEN
+
+    def _send(self, code, payload):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self):
+        length = int(self.headers.get("Content-Length") or "0")
+        if length <= 0 or length > 4 * 1024 * 1024:
+            return None
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8", "replace"))
+        except ValueError:
+            return None
+
+    def do_GET(self):
+        if self.path.split("?")[0] != "/health":
+            self._send(404, {"error": "not found"})
+            return
+        if not self._authed():
+            self._send(401, {"error": "unauthorized"})
+            return
+        self._send(200, {"ok": True, "capabilities": current_capabilities()})
+
+    def do_POST(self):
+        if not self._authed():
+            self._send(401, {"error": "unauthorized"})
+            return
+        path = self.path.split("?")[0]
+        data = self._read_json() or {}
+        try:
+            if path == "/extract/pdf":
+                self._send(200, fetch_pdf_text(data.get("url", "")))
+            elif path == "/extract/html":
+                self._send(200, extract_html(data.get("html", "")))
+            elif path == "/youtube/transcript":
+                self._send(200, youtube_transcript(data.get("video_id", ""), data.get("lang", "en")))
+            elif path == "/guard/query":
+                q = str(data.get("query", ""))
+                if not q:
+                    raise ValueError("query required")
+                resp = rerank_task({
+                    "task": "guard_query",
+                    "query": q[:500],
+                    "clean_centroid": data.get("clean_centroid"),
+                    "head": data.get("head"),
+                })
+                if resp is None or "error" in resp:
+                    raise RuntimeError("rerank helper unavailable")
+                self._send(200, {"ok": True, **{k: v for k, v in resp.items() if k != "id"}})
+            elif path == "/guard/fit":
+                rows = data.get("rows")
+                if not isinstance(rows, list) or len(rows) < 6 or len(rows) > 200:
+                    raise ValueError("rows must be 6-200 labeled queries")
+                resp = rerank_task({"task": "guard_fit", "rows": rows})
+                if resp is None or "error" in resp:
+                    raise RuntimeError((resp and resp.get("error")) or "guard_fit failed")
+                self._send(200, {"ok": True, **{k: v for k, v in resp.items() if k != "id"}})
+            elif path == "/topic/score":
+                q = str(data.get("query", ""))
+                resp = rerank_task({
+                    "task": "topic_score",
+                    "query": q[:500],
+                    "allow": data.get("allow") if isinstance(data.get("allow"), list) else [],
+                    "block": data.get("block") if isinstance(data.get("block"), list) else [],
+                    "models": data.get("models") if isinstance(data.get("models"), dict) else None,
+                    "candidates": data.get("candidates") if isinstance(data.get("candidates"), list) else None,
+                })
+                if resp is None or "error" in resp:
+                    raise RuntimeError((resp and resp.get("error")) or "topic_score failed")
+                self._send(200, {"ok": True, **{k: v for k, v in resp.items() if k != "id"}})
+            elif path == "/issue":
+                out = submit_github_issue(data)
+                self._send(200, {"ok": True, **out})
+            elif path == "/distill":
+                q = str(data.get("query", ""))
+                text = str(data.get("text", ""))
+                budget = int(data.get("max_chars", 4000))
+                if not text or len(text) < 500:
+                    raise ValueError("text must be >= 500 chars")
+                resp = rerank_task({"task": "distill", "query": q, "text": text[:80000], "budget_chars": budget})
+                if resp is None or "error" in resp or "distilled" not in resp:
+                    raise RuntimeError("rerank helper unavailable")
+                print("distill: in=%d out=%d" % (len(text), len(resp["distilled"])), flush=True)
+                self._send(200, {"ok": True, "text": resp["distilled"]})
+            else:
+                self._send(404, {"error": "not found"})
+        except BrokenPipeError:
+            pass
+        except (ValueError, RuntimeError) as e:
+            self._send(502, {"error": str(e)})
+        except Exception as e:
+            self._send(500, {"error": "%s: %s" % (type(e).__name__, e)})
+
+
+def _write_json(path_str, obj):
+    os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
+    with open(path_str, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=2)
+
+
+def _read_json_dict(path_str):
+    try:
+        with open(path_str, "r", encoding="utf-8") as f:
+            obj = json.load(f)
+        return obj if isinstance(obj, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _run_cli(args):
+    if args.init is not None:
+        repo = args.init.strip() if args.init else DEFAULT_ISSUE_REPO
+        if not REPO_RE.match(repo):
+            raise SystemExit("invalid repo format; expected owner/name")
+        cfg = _read_json_dict(BRIDGE_JSON)
+        tok = cfg.get("token") or secrets.token_hex(24)
+        cfg.update({"url": f"http://127.0.0.1:{PORT}", "token": tok, "issue_repo": repo, "issue_submit": True})
+        _write_json(BRIDGE_JSON, cfg)
+        if not os.path.exists(POLICY_JSON):
+            _write_json(POLICY_JSON, {"mode": "off", "allow": [], "block": [], "models": {}})
+        print(f"initialized {BRIDGE_JSON} (issue_repo={repo})")
+        return
+
+    if args.topic_set:
+        pol = _read_json_dict(POLICY_JSON)
+        if args.mode:
+            if args.mode not in ("off", "warn", "block"):
+                raise SystemExit("mode must be off, warn, or block")
+            pol["mode"] = args.mode
+        elif not pol.get("mode") or pol.get("mode") == "off":
+            pol["mode"] = "block"
+        if args.allow is not None:
+            pol["allow"] = [s.strip().lower() for s in args.allow.split(",") if s.strip()]
+        if args.block is not None:
+            pol["block"] = [s.strip().lower() for s in args.block.split(",") if s.strip()]
+        pol.setdefault("models", {})
+        _write_json(POLICY_JSON, pol)
+        print(json.dumps({"mode": pol["mode"], "allow": pol.get("allow", []), "block": pol.get("block", [])}))
+        return
+
+    if args.topic_fit:
+        topic = args.topic_fit.strip().lower()
+        parts = [p.strip() for p in str(args.samples or "").split("|") if p.strip()]
+        rows = []
+        for p in parts:
+            if p.startswith("+") and p[1:].strip():
+                rows.append({"text": p[1:].strip(), "y": 1})
+            elif p.startswith("-") and p[1:].strip():
+                rows.append({"text": p[1:].strip(), "y": 0})
+        if not topic or len(rows) < 6:
+            raise SystemExit("require --topic-fit <name> and --samples '+pos1|...|-neg1|...' (>=6 samples)")
+        resp = rerank_task({"task": "topic_fit", "topic": topic, "rows": rows})
+        if not resp or "error" in resp:
+            raise SystemExit((resp and resp.get("error")) or "topic_fit failed")
+        pol = _read_json_dict(POLICY_JSON)
+        pol.setdefault("mode", "off")
+        pol.setdefault("allow", [])
+        pol.setdefault("block", [])
+        pol.setdefault("models", {})[topic] = {"centroid": resp["centroid"], "head": resp.get("head"), "n": resp.get("n")}
+        _write_json(POLICY_JSON, pol)
+        print(json.dumps({"fitted": topic, "n": resp.get("n"), "has_head": bool(resp.get("head"))}))
+        return
+
+    if args.topic_clear is not None:
+        target = args.topic_clear.strip().lower()
+        pol = _read_json_dict(POLICY_JSON)
+        if not target or target == "all":
+            pol["mode"] = "off"
+            pol["allow"] = []
+            pol["block"] = []
+            if target == "all":
+                pol["models"] = {}
+        elif isinstance(pol.get("models"), dict) and target in pol["models"]:
+            del pol["models"][target]
+        _write_json(POLICY_JSON, pol)
+        print(json.dumps({"mode": pol.get("mode", "off"), "models": list((pol.get("models") or {}).keys())}))
+        return
+
+    if args.trust_set:
+        dom = args.trust_set.strip().lower()
+        dmap = _read_json_dict(DISTRUST_JSON)
+        dmap[dom] = {"time": int(time.time() * 1000), "reason": (args.reason or "owner distrust list")[:120]}
+        _write_json(DISTRUST_JSON, dmap)
+        print(json.dumps({"distrusted": dom}))
+        return
+
+    if args.trust_restore:
+        dom = args.trust_restore.strip().lower()
+        dmap = _read_json_dict(DISTRUST_JSON)
+        dmap.pop(dom, None)
+        _write_json(DISTRUST_JSON, dmap)
+        print(json.dumps({"restored": dom}))
+        return
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="se-bridge", add_help=True)
+    parser.add_argument("--init", nargs="?", const=DEFAULT_ISSUE_REPO, help="Initialize ~/.search-engine/bridge.json & policy.json")
+    parser.add_argument("--topic-set", action="store_true", help="Update owner topic policy (~/.search-engine/policy.json)")
+    parser.add_argument("--mode", help="Topic mode: off | warn | block")
+    parser.add_argument("--allow", help="Comma-separated allowed topics")
+    parser.add_argument("--block", help="Comma-separated blocked topics")
+    parser.add_argument("--topic-fit", help="Fit a SetFit topic model head for a topic name")
+    parser.add_argument("--samples", help="|-separated +positive/-negative examples for --topic-fit")
+    parser.add_argument("--topic-clear", nargs="?", const="", help="Reset topic policy (pass 'all' or topic name)")
+    parser.add_argument("--trust-set", help="Mark domain distrusted in ~/.search-engine/distrust.json")
+    parser.add_argument("--reason", help="Reason for --trust-set")
+    parser.add_argument("--trust-restore", help="Remove domain from ~/.search-engine/distrust.json")
+    args = parser.parse_args()
+    if any([args.init is not None, args.topic_set, args.topic_fit, args.topic_clear is not None, args.trust_set, args.trust_restore]):
+        _run_cli(args)
+        return
+
+    if not TOKEN:
+        print("no token: create %s (or run --init)" % BRIDGE_JSON, file=sys.stderr, flush=True)
+        sys.exit(1)
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    print("se-bridge listening on http://127.0.0.1:%d (capabilities: %s)" % (
+        PORT, ",".join(current_capabilities())
+    ), flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
