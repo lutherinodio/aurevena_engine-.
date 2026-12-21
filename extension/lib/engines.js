@@ -375,12 +375,13 @@ export function searchDuckDuckGoBrowser(query, maxResults, lang, _isDistilledRet
   return serializeByHost('duckduckgo.com', () => _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, true, false), 0);
 }
 
-// Self-contained page-injected extractor for Google Web (&udm=14) search tabs.
+// Self-contained page-injected extractor for Google Search tabs (organic results,
+// sitelinks, AI Overview + citations, People Also Ask, and Related Searches).
 export function googleExtract(maxResults) {
   const bodyHead = document.body ? String(document.body.innerText || '').slice(0, 700) : '';
   const titleStr = String(document.title || '');
   if (/\/sorry\/index/i.test(location.href) || /unusual traffic|verify you are (?:human|not a robot)|our systems have detected/i.test(titleStr + ' ' + bodyHead)) {
-    return { challenge: true, pageTitle: titleStr, results: [] };
+    return { challenge: true, pageTitle: titleStr, results: [], aiOverview: null, peopleAlsoAsk: [], relatedQueries: [] };
   }
   const leadDateRe = /^(\d+\s+(?:second|minute|hour|day|week|month|year)s?\s+ago|[A-Z][a-z]{2,8}\s+\d{1,2},\s+\d{4}|\d{1,2}\s+[A-Z][a-z]{2,8}\s+\d{4}|\d{4}-\d{2}-\d{2})\s*[·\-–—•]?\s*/i;
   const decodeHref = (rawHref) => {
@@ -393,24 +394,115 @@ export function googleExtract(maxResults) {
       return abs.href;
     } catch (e) { return rawHref || ''; }
   };
+  const isOutboundGoogleCandidate = (url) => {
+    if (!/^https?:\/\//i.test(url)) return false;
+    return !/^https?:\/\/(?:www\.|accounts\.|policies\.|support\.|maps\.|translate\.)?google\.com\/(?!goto\?)/i.test(url);
+  };
+
+  // 1. AI Overview (.pOOWX / .CKgc1d / [data-dvz-sf="aio"] / [data-aioc])
+  let aiOverview = null;
+  let aioPending = false;
+  const aioWrapper = document.querySelector('.pOOWX, [data-dvz-sf="aio"], .CKgc1d, [data-aioc]');
+  if (aioWrapper) {
+    const aioMain = aioWrapper.querySelector('.CKgc1d, [data-dvz-sf="aio"], [data-aioc]') || aioWrapper;
+    const rawCheck = String(aioMain.textContent || '').trim();
+    if (/^(?:AI Overview\s*)?(?:Generating|Thinking)\b/i.test(rawCheck) && rawCheck.length < 80) {
+      aioPending = true;
+    }
+    const parts = [];
+    const blockTags = new Set(['P', 'DIV', 'SECTION', 'ARTICLE', 'LI', 'UL', 'OL', 'PRE', 'BLOCKQUOTE', 'TR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+    const walkAio = (node) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        const t = node.nodeValue || '';
+        if (t) parts.push(t);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const tag = node.tagName;
+      if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'NOSCRIPT' || tag === 'SVG' || tag === 'BUTTON') return;
+      const role = node.getAttribute('role') || '';
+      if (role === 'button' || role === 'dialog' || node.getAttribute('aria-hidden') === 'true') return;
+      if (node.classList && (node.classList.contains('SGF5Lb') || node.classList.contains('MheKwc') || node.classList.contains('SePcAf') || node.classList.contains('sr-only') || node.classList.contains('eySt0e'))) return;
+      // Skip inline source preview cards (POYEld / KEVENd / About-this-result) already captured in aiOverview.sources[]
+      if (node.querySelector && node.querySelector(':scope > a.POYEld, :scope > a.KEVENd, a.POYEld') && !node.querySelector('p, pre, h1, h2, h3, h4, ul, ol')) return;
+      if (tag === 'BR') { parts.push('\n'); return; }
+      const isHeading = /^H[1-6]$/.test(tag) || role === 'heading';
+      const isBlock = isHeading || blockTags.has(tag);
+      if (tag === 'PRE') {
+        const codeTxt = String(node.textContent || '').replace(/Use code with caution\.?/gi, '').trim();
+        if (codeTxt) parts.push('\n```\n' + codeTxt + '\n```\n');
+        return;
+      }
+      if (tag === 'LI') {
+        const liBuf = [];
+        const prevLen = parts.length;
+        for (let c = node.firstChild; c; c = c.nextSibling) walkAio(c);
+        while (parts.length > prevLen) liBuf.unshift(parts.pop());
+        const liTxt = liBuf.join('').replace(/\s+/g, ' ').trim();
+        if (liTxt) parts.push('\n- ' + liTxt + '\n');
+        return;
+      }
+      if (isBlock) parts.push('\n');
+      if (isHeading) parts.push(node.getAttribute('aria-level') === '3' || tag === 'H3' || tag === 'H4' ? '### ' : '## ');
+      for (let c = node.firstChild; c; c = c.nextSibling) walkAio(c);
+      if (isBlock) parts.push('\n');
+    };
+    walkAio(aioMain);
+    let summary = parts.join('')
+      .replace(/\[Highlight\s+(?:start|end)\]/gi, '')
+      .replace(/Use code with caution\.?/gi, '')
+      .replace(/^\s*(?:You said:[^\n]*|AI Overview|AI Mode repl(?:ied|y for[^\n]*):?)\s*$/gmi, '')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+    if (summary.length > 3500) {
+      summary = summary.slice(0, 3497).replace(/\s+\S*$/, '') + '…';
+    }
+    const rawSources = [];
+    const seenSrc = new Set();
+    const pushSource = (a) => {
+      const url = decodeHref(a.getAttribute('href') || '');
+      if (!isOutboundGoogleCandidate(url) || seenSrc.has(url)) return;
+      seenSrc.add(url);
+      let title = (a.getAttribute('aria-label') || a.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!title && a.parentElement) {
+        const pTxt = (a.parentElement.innerText || a.parentElement.textContent || '').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
+        if (pTxt && pTxt.length <= 100) title = pTxt;
+      }
+      rawSources.push({ title: title.slice(0, 140), url: url });
+    };
+    // Prioritize titled inline links/cards ahead of bare drawer icons (.KEVENd)
+    const aioAnchors = Array.from(aioWrapper.querySelectorAll('a[href]'));
+    for (const a of aioAnchors) { if (!a.classList.contains('KEVENd')) pushSource(a); }
+    for (const a of aioAnchors) { if (a.classList.contains('KEVENd')) pushSource(a); }
+    if (summary.length >= 40 || rawSources.length > 0) {
+      aiOverview = { summary: summary, sources: rawSources.slice(0, 12) };
+    }
+  }
+
+  // 2. Organic Web / Video / Forum Results + card sitelinks
   const headings = document.querySelectorAll('#rso h3, #rso [role="heading"], #search h3, #search [role="heading"]').length
     ? document.querySelectorAll('#rso h3, #rso [role="heading"], #search h3, #search [role="heading"]')
     : document.querySelectorAll('h3, [role="heading"]');
   const results = [];
   const seen = new Set();
+  const uiLinkRe = /^(?:From \d+:\d+|Visit|Learn why|Translate this page|Cached|Similar|About this result|More results from )/i;
   for (const h3 of headings) {
+    if (h3.closest('.pOOWX, .CKgc1d, [data-dvz-sf="aio"], [data-aioc], [role="dialog"], [data-initq], .related-question-pair, g-accordion-expander')) continue;
     const a = h3.closest('a[href]') || h3.querySelector('a[href]');
     if (!a) continue;
-    if (a.closest('#tads, #bottomads, [data-text-ad], [data-dtld]')) continue;
+    if (a.closest('#tads, #bottomads, [data-text-ad], [data-dtld], .pOOWX, .CKgc1d, [data-dvz-sf="aio"], [data-aioc]')) continue;
     const rawHref = a.getAttribute('href') || '';
     const url = decodeHref(rawHref);
-    if (!/^https?:\/\//i.test(url)) continue;
-    if (/^https?:\/\/(?:www\.|accounts\.|policies\.|support\.|maps\.|translate\.)?google\.com\/(?!goto\?)/i.test(url)) continue;
+    if (!isOutboundGoogleCandidate(url)) continue;
     const title = (h3.textContent || '').replace(/\s+/g, ' ').trim();
     if (!title || seen.has(url)) continue;
     seen.add(url);
     const card = a.closest('div[data-hveid], div.MjjYud, div.g') || (a.parentElement && a.parentElement.parentElement && a.parentElement.parentElement.parentElement);
     let snippet = '';
+    const sitelinks = [];
     if (card) {
       const snEl = card.querySelector('.VwiC3b, [data-sncf], .IsZvec, [style*="-webkit-line-clamp"]');
       if (snEl) {
@@ -418,6 +510,18 @@ export function googleExtract(maxResults) {
       } else {
         const fullTxt = (card.textContent || '').replace(/\s+/g, ' ').trim();
         snippet = fullTxt.replace(title, '').trim().slice(0, 320);
+      }
+      const seenSite = new Set([url]);
+      for (const extraA of card.querySelectorAll('a[href]')) {
+        if (extraA === a) continue;
+        if (extraA.closest('h3, [role="heading"]') || extraA.querySelector('h3, [role="heading"]')) continue;
+        const sUrl = decodeHref(extraA.getAttribute('href') || '');
+        if (!isOutboundGoogleCandidate(sUrl) || seenSite.has(sUrl)) continue;
+        const sTitle = (extraA.textContent || extraA.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+        if (!sTitle || sTitle.length < 2 || sTitle.length > 90 || uiLinkRe.test(sTitle)) continue;
+        seenSite.add(sUrl);
+        sitelinks.push({ title: sTitle, url: sUrl });
+        if (sitelinks.length >= 4) break;
       }
     }
     let age = '';
@@ -428,10 +532,57 @@ export function googleExtract(maxResults) {
         snippet = snippet.slice(m[0].length).trim();
       }
     }
-    results.push({ title: title, url: url, snippet: snippet, age: age });
+    const row = { title: title, url: url, snippet: snippet, age: age };
+    if (sitelinks.length > 0) row.sitelinks = sitelinks;
+    results.push(row);
     if (results.length >= maxResults) break;
   }
-  return { challenge: false, pageTitle: titleStr, results: results };
+
+  // 3. People Also Ask + Related Searches
+  const peopleAlsoAsk = [];
+  const seenPaa = new Set();
+  for (const el of document.querySelectorAll('[data-q], .related-question-pair [role="heading"], .JlqpRe')) {
+    const qText = (el.getAttribute('data-q') || el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!qText || qText.length < 8 || qText.length > 180) continue;
+    if (/^An AI Overview is not available/i.test(qText)) continue;
+    const key = qText.toLowerCase();
+    if (seenPaa.has(key)) continue;
+    seenPaa.add(key);
+    peopleAlsoAsk.push(qText);
+    if (peopleAlsoAsk.length >= 6) break;
+  }
+
+  const relatedQueries = [];
+  const seenRel = new Set();
+  const navPillRe = /^(?:Past (?:hour|24 hours|week|month|year)|Verbatim|More search results|More results from .+|See more|Next|Previous|All filters|Tools|\d+)$/i;
+  const relContainers = Array.from(document.querySelectorAll('#rso .MjjYud, #botstuff')).filter(box => {
+    if (box.id === 'botstuff') return true;
+    const h = box.querySelector('h2, h3, [role="heading"]');
+    return h && /^(?:People also search for|Related searches)$/i.test((h.textContent || '').trim());
+  });
+  const relAnchors = relContainers.length > 0
+    ? relContainers.flatMap(box => Array.from(box.querySelectorAll('a[href*="/search?"]')))
+    : Array.from(document.querySelectorAll('a.k8XOCe[href*="/search?"], .AJLUJb a[href*="/search?"]'));
+  for (const ra of relAnchors) {
+    if (ra.closest('header, nav, footer, [role="navigation"], [role="tablist"], .pOOWX, .CKgc1d')) continue;
+    const qTxt = (ra.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!qTxt || qTxt.length < 3 || qTxt.length > 90 || navPillRe.test(qTxt)) continue;
+    const key = qTxt.toLowerCase();
+    if (seenRel.has(key)) continue;
+    seenRel.add(key);
+    relatedQueries.push(qTxt);
+    if (relatedQueries.length >= 8) break;
+  }
+
+  return {
+    challenge: false,
+    pageTitle: titleStr,
+    results: results,
+    aiOverview: aiOverview,
+    aioPending: aioPending,
+    peopleAlsoAsk: peopleAlsoAsk,
+    relatedQueries: relatedQueries
+  };
 }
 
 async function _searchGoogleTab(query, maxResults, lang, freshness) {
@@ -442,9 +593,12 @@ async function _searchGoogleTab(query, maxResults, lang, freshness) {
   const df = freshness && DDG_DF[freshness] ? '&tbs=qdr:' + DDG_DF[freshness] : '';
   const hl = baseLang && /^[a-z]{2,3}$/.test(baseLang) ? '&hl=' + encodeURIComponent(baseLang) : '&hl=en';
   const num = Math.min(Math.max(Number(maxResults) || 10, 10), 20);
-  const url = 'https://www.google.com/search?q=' + encodeURIComponent(query) + '&udm=14&num=' + num + '&pws=0' + hl + df;
+  const url = 'https://www.google.com/search?q=' + encodeURIComponent(query) + '&num=' + num + '&pws=0' + hl + df;
   const tab = await chrome.tabs.create({ url: url, active: false });
   let list = [];
+  let aiOverview = null;
+  let peopleAlsoAsk = [];
+  let relatedQueries = [];
   let pt = 'Google Search';
   try {
     let info = null;
@@ -453,7 +607,7 @@ async function _searchGoogleTab(query, maxResults, lang, freshness) {
       try { info = await chrome.tabs.get(tab.id); } catch (e) { info = null; break; }
       if (info && info.status === 'complete') break;
     }
-    await sleep(400);
+    await sleep(450);
     if (!info) throw new Error('google: tab vanished before load');
     const extractOnce = async () => {
       const inj = await chrome.scripting.executeScript({
@@ -464,7 +618,8 @@ async function _searchGoogleTab(query, maxResults, lang, freshness) {
       return inj && inj[0] && inj[0].result ? inj[0].result : null;
     };
     let payload = await extractOnce();
-    for (let p = 0; p < 5 && payload && !payload.challenge && (!Array.isArray(payload.results) || payload.results.length === 0); p++) {
+    const minWaitCount = Math.min(Math.max(Number(maxResults) || 5, 1), 5);
+    for (let p = 0; p < 6 && payload && !payload.challenge && ((!Array.isArray(payload.results) || payload.results.length < minWaitCount) || payload.aioPending); p++) {
       await sleep(400);
       payload = await extractOnce();
     }
@@ -473,37 +628,127 @@ async function _searchGoogleTab(query, maxResults, lang, freshness) {
       throw new Error('google: anti-bot challenge (' + pt + ') — cannot be bypassed');
     }
     list = payload && Array.isArray(payload.results) ? payload.results : [];
+    aiOverview = payload && payload.aiOverview ? payload.aiOverview : null;
+    peopleAlsoAsk = payload && Array.isArray(payload.peopleAlsoAsk) ? payload.peopleAlsoAsk : [];
+    relatedQueries = payload && Array.isArray(payload.relatedQueries) ? payload.relatedQueries : [];
   } finally {
     chrome.tabs.remove(tab.id).catch(() => {});
   }
 
-  // Google Web wraps outbound links in /goto?url=CAES... tokens; resolve 302
-  // Location headers in parallel without fetching destination page bodies.
-  const gotoTargets = list.filter(r => /^https?:\/\/(?:www\.)?google\.com\/goto\?/i.test(r.url));
-  if (gotoTargets.length > 0) {
-    await Promise.all(gotoTargets.map(async (r) => {
-      try {
-        const resp = await fetchWithTimeout(r.url, { manualRedirect: true }, RESOLVE_TIMEOUT_MS);
-        const loc = resp && resp.headers ? resp.headers.get('location') : null;
-        try { if (resp && resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (e) { /* ignore */ }
-        if (loc && isHttpUrl(loc)) {
-          assertPublicUrl(loc);
-          r.url = loc;
-        }
-      } catch (e) { /* filtered below if still unresolved /goto */ }
-    }));
+  // Google wraps outbound links in /goto?url=CAES... tokens; resolve 302 Location
+  // headers in small concurrent batches without bypassing any verification gate.
+  const isGotoUrl = (u) => /^https?:\/\/(?:www\.)?google\.com\/goto\?/i.test(String(u || ''));
+  const gotoMap = new Map();
+  const orgBudget = Math.min(list.length, Math.max(Number(maxResults) || 10, 4));
+  const queueGoto = (u, cap) => {
+    if (isGotoUrl(u) && !gotoMap.has(u) && gotoMap.size < cap) gotoMap.set(u, null);
+  };
+  for (const r of list.slice(0, orgBudget)) queueGoto(r.url, 16);
+  if (aiOverview && Array.isArray(aiOverview.sources)) {
+    for (const s of aiOverview.sources.slice(0, 8)) queueGoto(s && s.url, 18);
   }
+  for (const r of list.slice(0, 2)) {
+    if (Array.isArray(r.sitelinks)) {
+      for (const s of r.sitelinks) queueGoto(s && s.url, 12);
+    }
+  }
+  let gotoGatedCount = 0;
+  if (gotoMap.size > 0) {
+    const rawKeys = Array.from(gotoMap.keys());
+    const BATCH_SIZE = 4;
+    for (let i = 0; i < rawKeys.length; i += BATCH_SIZE) {
+      const batch = rawKeys.slice(i, i + BATCH_SIZE);
+      await Promise.all(batch.map(async (rawUrl) => {
+        try {
+          const resp = await fetchWithTimeout(rawUrl, { manualRedirect: true }, RESOLVE_TIMEOUT_MS);
+          const loc = resp && resp.headers ? resp.headers.get('location') : null;
+          try { if (resp && resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (e) { /* ignore */ }
+          if (loc && isHttpUrl(loc)) {
+            assertPublicUrl(loc);
+            gotoMap.set(rawUrl, loc);
+          } else if (resp && resp.status === 200) {
+            gotoGatedCount++;
+          }
+        } catch (e) { /* leave null so unresolved/private targets are dropped */ }
+      }));
+    }
+  }
+  const resolveUrl = (u) => {
+    if (!isGotoUrl(u)) return u;
+    return gotoMap.get(u) || null;
+  };
 
   const out = [];
   const seen = new Set();
   for (const item of list) {
-    if (/^https?:\/\/(?:www\.)?google\.com\/goto\?/i.test(item.url)) continue;
-    if (pushResult(out, seen, item, maxResults)) break;
+    const targetUrl = resolveUrl(item.url);
+    if (!targetUrl) continue;
+    const cleanSitelinks = Array.isArray(item.sitelinks)
+      ? item.sitelinks
+          .map(s => ({ title: s.title, url: resolveUrl(s.url) }))
+          .filter(s => s.url && !isGotoUrl(s.url))
+      : undefined;
+    const nextItem = Object.assign({}, item, { url: targetUrl, sitelinks: cleanSitelinks });
+    if (pushResult(out, seen, nextItem, maxResults)) break;
   }
-  if (out.length === 0) {
+
+  let cleanAiOverview = null;
+  if (aiOverview) {
+    const resolvedSources = [];
+    const seenSrcUrls = new Set();
+    if (Array.isArray(aiOverview.sources)) {
+      for (const src of aiOverview.sources) {
+        if (!src || typeof src.url !== 'string') continue;
+        const targetUrl = resolveUrl(src.url);
+        if (!targetUrl || isGotoUrl(targetUrl)) continue;
+        const canon = normalizeUrl(targetUrl);
+        if (seenSrcUrls.has(canon)) continue;
+        seenSrcUrls.add(canon);
+        let sTitle = collapseWhitespace(src.title || '');
+        if (!sTitle) {
+          try {
+            const uo = new URL(targetUrl);
+            sTitle = uo.hostname.replace(/^www\./, '');
+          } catch (e) { sTitle = targetUrl; }
+        }
+        resolvedSources.push({ title: sTitle, url: targetUrl });
+        if (resolvedSources.length >= 12) break;
+      }
+    }
+    const cleanSummary = String(aiOverview.summary || '').trim();
+    if (cleanSummary.length >= 40 || resolvedSources.length > 0) {
+      cleanAiOverview = {
+        summary: cleanSummary,
+        sources: resolvedSources,
+        untrusted: true
+      };
+    }
+  }
+
+  const qLower = query.toLowerCase().trim();
+  const cleanPaa = peopleAlsoAsk
+    .filter(q => typeof q === 'string' && q.trim() && q.toLowerCase().trim() !== qLower)
+    .slice(0, 6);
+  const cleanRel = relatedQueries
+    .filter(q => typeof q === 'string' && q.trim() && q.toLowerCase().trim() !== qLower)
+    .slice(0, 8);
+
+  if (out.length === 0 && !cleanAiOverview) {
+    if (gotoGatedCount > 0) {
+      throw new Error('google: anti-bot redirect verification gate (' + gotoGatedCount + ' /goto links blocked) — cannot be bypassed');
+    }
     throw new Error('google: no resolvable results (page: ' + pt + ')');
   }
-  return out;
+  const warning = gotoGatedCount > 0
+    ? ('google: ' + gotoGatedCount + ' /goto redirect(s) hit an anti-bot verification gate and were omitted')
+    : '';
+  return {
+    results: out,
+    ai_overview: cleanAiOverview,
+    people_also_ask: cleanPaa,
+    related_queries: cleanRel,
+    warning: warning
+  };
 }
 
 export function searchGoogleBrowser(query, maxResults, lang, freshness) {

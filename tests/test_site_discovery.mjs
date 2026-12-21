@@ -92,8 +92,17 @@ const sandbox = {
     if (u === 'https://www.google.com/goto?url=CAES_DOCS') {
       return new Response(null, { status: 302, headers: { location: 'https://docs.python.org/3/howto/asyncio.html' } });
     }
-    if (u === 'https://www.google.com/goto?url=CAES_PRIVATE') {
+    if (u === 'https://www.google.com/goto?url=CAES_SITELINK') {
+      return new Response(null, { status: 302, headers: { location: 'https://docs.python.org/3/library/asyncio-task.html' } });
+    }
+    if (u === 'https://www.google.com/goto?url=CAES_AI_SRC') {
+      return new Response(null, { status: 302, headers: { location: 'https://realpython.com/async-io-python/' } });
+    }
+    if (u === 'https://www.google.com/goto?url=CAES_PRIVATE' || u === 'https://www.google.com/goto?url=CAES_AI_PRIVATE') {
       return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/secret' } });
+    }
+    if (u === 'https://www.google.com/goto?url=CAES_GATED') {
+      return new Response('<html><title>Google</title><body>Verifying your request</body></html>', { status: 200, headers: { 'content-type': 'text/html' } });
     }
     if (u === 'https://hub.example.org/index') {
       const anchors = Array.from({ length: 80 }, (_, i) => `<a href="https://hub.example.org/page-${i}">Page ${i}</a>`).join(' ');
@@ -148,9 +157,28 @@ const sandbox = {
             challenge: false,
             pageTitle: 'python asyncio internals - Google Search',
             results: [
-              { title: 'How asyncio works', url: 'https://www.google.com/goto?url=CAES_DOCS', snippet: 'Guide to asyncio tasks and event loops.', age: 'Oct 24, 2026' },
-              { title: 'Blocked Private Target', url: 'https://www.google.com/goto?url=CAES_PRIVATE', snippet: 'Should be rejected by SSRF guard.', age: '' }
-            ]
+              {
+                title: 'How asyncio works',
+                url: 'https://www.google.com/goto?url=CAES_DOCS',
+                snippet: 'Guide to asyncio tasks and event loops.',
+                age: 'Oct 24, 2026',
+                sitelinks: [
+                  { title: 'Coroutines and Tasks', url: 'https://www.google.com/goto?url=CAES_SITELINK' },
+                  { title: 'Private Sitelink', url: 'https://www.google.com/goto?url=CAES_PRIVATE' }
+                ]
+              },
+              { title: 'Blocked Private Target', url: 'https://www.google.com/goto?url=CAES_PRIVATE', snippet: 'Should be rejected by SSRF guard.', age: '' },
+              { title: 'Gated Target', url: 'https://www.google.com/goto?url=CAES_GATED', snippet: 'Should surface a verification warning without bypassing.', age: '' }
+            ],
+            aiOverview: {
+              summary: 'Python asyncio runs single-threaded concurrent coroutines using async/await and an event loop.',
+              sources: [
+                { title: 'Real Python asyncio walkthrough', url: 'https://www.google.com/goto?url=CAES_AI_SRC' },
+                { title: 'SSRF AI source', url: 'https://www.google.com/goto?url=CAES_AI_PRIVATE' }
+              ]
+            },
+            peopleAlsoAsk: ['How does asyncio.gather work?'],
+            relatedQueries: ['python asyncio gather example']
           }
         }];
       }
@@ -216,17 +244,30 @@ assert.equal(fandomFullMap.site_map.filtered, false);
 assert.ok(fandomFullMap.site_map.paths.includes('/wiki/Sylar'), 'apcontinue page 2 included in full site_map');
 assert.equal(fandomFullMap.site_map.paths.length, 4);
 
-// 6. Explicit Google Web (&udm=14) engine resolves 302 /goto?url= links, filters SSRF targets, and fails on CAPTCHA
+// 6. Explicit Google Search engine resolves 302 /goto?url= links across results, sitelinks, and AI Overview sources, filters SSRF targets, and fails on CAPTCHA
 const gRes = await callTool('scout', {
   query: 'python asyncio internals',
   engines: ['google'],
   freshness: 'week'
 });
 assert.equal(gRes.engine, 'google');
-assert.ok(lastGoogleTabUrl.includes('udm=14') && lastGoogleTabUrl.includes('tbs=qdr:w'));
+assert.ok(!lastGoogleTabUrl.includes('udm=14') && lastGoogleTabUrl.includes('tbs=qdr:w'));
 assert.equal(gRes.results.length, 1, 'SSRF 302 target dropped, clean target resolved');
 assert.equal(gRes.results[0].url, 'https://docs.python.org/3/howto/asyncio.html');
 assert.equal(gRes.results[0].date, '2026-10-24');
+assert.equal(gRes.results[0].sitelinks.length, 1);
+assert.equal(gRes.results[0].sitelinks[0].title, 'Coroutines and Tasks');
+assert.equal(gRes.results[0].sitelinks[0].url, 'https://docs.python.org/3/library/asyncio-task.html');
+assert.equal(gRes.ai_overview.untrusted, true);
+assert.ok(gRes.ai_overview.summary.includes('Python asyncio'));
+assert.equal(gRes.ai_overview.sources.length, 1);
+assert.equal(gRes.ai_overview.sources[0].title, 'Real Python asyncio walkthrough');
+assert.equal(gRes.ai_overview.sources[0].url, 'https://realpython.com/async-io-python/');
+assert.equal(gRes.people_also_ask.length, 1);
+assert.equal(gRes.people_also_ask[0], 'How does asyncio.gather work?');
+assert.equal(gRes.related_queries.length, 1);
+assert.equal(gRes.related_queries[0], 'python asyncio gather example');
+assert.ok(Array.isArray(gRes.warnings) && gRes.warnings.some(w => /verification gate/i.test(w)), 'gated /goto link emits explicit warning');
 
 await assert.rejects(
   () => callTool('scout', { query: 'captcha-sorry verification test', engines: ['google'] }),

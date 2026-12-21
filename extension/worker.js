@@ -515,19 +515,42 @@ export async function executeSearch(args, validatedQuery) {
   const cleanEngines = (chain.length === 0 && newsMode && engFilter && engFilter.allowed.includes('google-news'))
     ? ['google-news']
     : [];
+  let aiOverview = null;
+  let peopleAlsoAsk = [];
+  let relatedQueries = [];
+  const collectExtras = (extras) => {
+    if (!extras || typeof extras !== 'object') return;
+    if (!aiOverview && extras.ai_overview) aiOverview = extras.ai_overview;
+    if (peopleAlsoAsk.length === 0 && Array.isArray(extras.people_also_ask) && extras.people_also_ask.length > 0) {
+      peopleAlsoAsk = extras.people_also_ask;
+    }
+    if (relatedQueries.length === 0 && Array.isArray(extras.related_queries) && extras.related_queries.length > 0) {
+      relatedQueries = extras.related_queries;
+    }
+    if (typeof extras.warning === 'string' && extras.warning) {
+      errors.push(extras.warning);
+    }
+  };
   const runEntry = async (entry) => {
     const t0 = Date.now();
     try {
       await engineGap(entry.name);
-      const found = await entry.run();
+      const rawFound = await entry.run();
       recordEngineStat(entry.name, true, Date.now() - t0);
-      if (Array.isArray(found) && found.length > 0) {
+      const found = Array.isArray(rawFound)
+        ? rawFound
+        : (rawFound && Array.isArray(rawFound.results) ? rawFound.results : []);
+      const extras = rawFound && !Array.isArray(rawFound) ? rawFound : null;
+      collectExtras(extras);
+      if (found.length > 0) {
         const isPrimary = entry.kind === 'primary' || entry.kind === 'browser';
         const refined = isPrimary ? rankPrimaryResults(query, found, maxResults, rankOpts) : found;
         const tagged = refined.slice(0, maxResults).map(r => Object.assign({ source_engine: entry.name }, r));
-        if (tagged.length > 0) return { ok: true, entry, tagged };
+        if (tagged.length > 0) return { ok: true, entry, tagged, extras };
         cleanEngines.push(entry.name);
         errors.push(entry.name + ': 0 relevant results');
+      } else if (extras && extras.ai_overview) {
+        return { ok: true, entry, tagged: [], extras };
       } else {
         cleanEngines.push(entry.name);
         errors.push(entry.name + ': 0 results');
@@ -564,7 +587,7 @@ export async function executeSearch(args, validatedQuery) {
       }
     }
   }
-  if (results.length === 0) {
+  if (results.length === 0 && !aiOverview) {
     if (merge) {
       // Run browser/primary web first (or only) sequentially, and fan out independent API engines concurrently.
       const seqEntries = [];
@@ -576,12 +599,12 @@ export async function executeSearch(args, validatedQuery) {
       for (const entry of seqEntries) {
         if (goodLists.length >= 3) break;
         const res = await runEntry(entry);
-        if (res.ok) goodLists.push(res.tagged);
+        if (res.ok && res.tagged.length > 0) goodLists.push(res.tagged);
       }
       if (goodLists.length < 3 && apiEntries.length > 0) {
         const apiOutcomes = await Promise.all(apiEntries.map(e => runEntry(e)));
         for (const out of apiOutcomes) {
-          if (out.ok) goodLists.push(out.tagged);
+          if (out.ok && out.tagged.length > 0) goodLists.push(out.tagged);
         }
       }
     } else {
@@ -589,8 +612,8 @@ export async function executeSearch(args, validatedQuery) {
         if (results.length > 0) break;
         const res = await runEntry(entry);
         if (res.ok) {
-          results = res.tagged;
-          engine = entry.name;
+          if (res.tagged.length > 0) results = res.tagged;
+          if (!engine) engine = entry.name;
         }
       }
     }
@@ -751,7 +774,7 @@ export async function executeSearch(args, validatedQuery) {
     } catch (e) { /* rerank is optional; lexical order is the fallback */ }
   }
 
-  if (results.length === 0) {
+  if (results.length === 0 && !aiOverview) {
     if (fallbackNewsOut) {
       const value = await buildNewsValue(fallbackNewsOut, query, lang, verify, trustMap, context, freshness, elapsedMs, merge, engFilter);
       if (errors.length > 0) value.warnings = (value.warnings || []).concat(errors);
@@ -809,6 +832,9 @@ export async function executeSearch(args, validatedQuery) {
     results: results
   };
   if (siteMap) value.site_map = siteMap;
+  if (aiOverview) value.ai_overview = aiOverview;
+  if (peopleAlsoAsk.length > 0) value.people_also_ask = peopleAlsoAsk;
+  if (relatedQueries.length > 0) value.related_queries = relatedQueries;
   if (context) value.context = context;
   if (freshness) value.freshness = freshness;
   if (flagged.length > 0) {
