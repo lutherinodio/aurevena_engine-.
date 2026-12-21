@@ -1,5 +1,5 @@
 <p align="left">
-  <img src="docs/aurevena-search-icon.jpg" width="84" alt="Aurevena Search" />
+  <img src="assets/aurevena-search-icon.jpg" width="84" alt="Aurevena Search" />
 </p>
 
 # Aurevena Search
