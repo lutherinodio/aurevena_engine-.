@@ -1036,7 +1036,7 @@ export async function toolFetchPage(args) {
   const query = args && typeof args.query === 'string' ? args.query.trim().slice(0, 200) : '';
   const includeLinks = !!(args && args.include_links === true);
   const rawFormat = args ? args.format : undefined;
-  const readableMode = rawFormat === 'readable';
+  const readableMode = rawFormat === undefined || rawFormat === null || rawFormat === '' || rawFormat === 'readable';
   const format = rawFormat === 'text' ? 'text' : (rawFormat === 'markdown' || readableMode ? 'markdown' : 'auto');
   const save = !!(args && args.save === true);
   if (args && args.save_dir !== undefined && args.save_dir !== null && typeof args.save_dir !== 'string') {

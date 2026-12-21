@@ -126,7 +126,7 @@ assert.equal(mwSearch.site_map.total_urls, 3);
 assert.ok(mwSearch.results.some(r => r.title === 'Stewards'));
 
 // 4. fetch_page include_links:true returns >30 links (80 here, cap 200)
-const hub = await callTool('read', { url: 'https://hub.example.org/index', include_links: true });
+const hub = await callTool('read', { url: 'https://hub.example.org/index', include_links: true, format: 'auto' });
 assert.equal(hub.links.length, 80);
 
 console.log('ALL_SITE_DISCOVERY_TESTS_PASSED');

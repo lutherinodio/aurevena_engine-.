@@ -149,9 +149,9 @@ const callTool = (tool, args) => new Promise((resolve, reject) => {
   });
 });
 
-// 1. 403 HTML recovered via /fetch bridge TLS fallback
+// 1. 403 HTML recovered via /fetch bridge TLS fallback (structured auto JSON)
 bridgeFetchCalls = [];
-const tlsDoc = await callTool('read', { url: 'https://gated.example.com/article' });
+const tlsDoc = await callTool('read', { url: 'https://gated.example.com/article', format: 'auto' });
 assert.equal(tlsDoc.source, 'bridge-tls');
 assert.equal(tlsDoc.title, 'TLS Gated Article');
 assert.ok(tlsDoc.text.includes('TLS fingerprint impersonation'));
@@ -159,7 +159,7 @@ assert.equal(bridgeFetchCalls.length, 1);
 
 // 2. MediaWiki 403 API recovered via httpTextWithTlsFallback
 bridgeFetchCalls = [];
-const mwDoc = await callTool('read', { url: 'https://test.miraheze.org/wiki/Level_0' });
+const mwDoc = await callTool('read', { url: 'https://test.miraheze.org/wiki/Level_0', format: 'auto' });
 assert.equal(mwDoc.source, 'mediawiki-markdown');
 assert.equal(mwDoc.title, 'Backrooms Wiki Page');
 assert.ok(mwDoc.text.includes('Backrooms lore'));
@@ -167,7 +167,7 @@ assert.equal(bridgeFetchCalls.length, 1);
 
 // 3. 403 .pdf recovered via /extract/pdf
 bridgePdfCalls = [];
-const pdfDoc = await callTool('read', { url: 'https://gated.example.com/paper.pdf' });
+const pdfDoc = await callTool('read', { url: 'https://gated.example.com/paper.pdf', format: 'auto' });
 assert.equal(pdfDoc.source, 'python-pdf');
 console.log("T3 OK"); assert.equal(pdfDoc.title, 'Recovered PDF');
 assert.equal(bridgePdfCalls.length, 1);
@@ -178,8 +178,8 @@ await assert.rejects(
   /anti-bot\/CAPTCHA gate/
 );
 
-// 5. format: "readable" returns clean human-readable MCP text content for single URL and batch urls[]
-const readableSingle = await callTool('read', { url: 'https://gated.example.com/article', format: 'readable' });
+// 5. Default (omitted format) returns human-readable MCP text content for single URL and batch urls[]
+const readableSingle = await callTool('read', { url: 'https://gated.example.com/article' });
 assert.ok(Array.isArray(readableSingle.content) && readableSingle.content[0].type === 'text', 'readable returns MCP text content');
 assert.ok(readableSingle.content[0].text.includes('# TLS Gated Article'), 'readable includes H1 title');
 assert.ok(readableSingle.content[0].text.includes('Source: bridge-tls') && readableSingle.content[0].text.includes('untrusted web data'), 'readable includes metadata line');
@@ -187,7 +187,6 @@ assert.ok(readableSingle.content[0].text.includes('TLS fingerprint impersonation
 
 const readableBatch = await callTool('read', {
   urls: ['https://gated.example.com/article', 'https://captcha.example.com/blocked'],
-  format: 'readable',
   max_chars: 120
 });
 assert.ok(Array.isArray(readableBatch.content) && readableBatch.content[0].type === 'text', 'readable batch returns MCP text content');

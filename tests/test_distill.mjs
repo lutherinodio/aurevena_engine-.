@@ -164,7 +164,8 @@ const fresh = await callTool('read', {
   distill: true,
   max_chars: 3000,
   query: 'ownership borrowing lifetimes',
-  save: true
+  save: true,
+  format: 'auto'
 });
 assert.equal(fresh.distilled, true, 'fresh path must set distilled=true');
 assert.equal(fresh.text, distilledText, 'fresh path must return distilled text');
@@ -181,7 +182,8 @@ assert.equal(bridgeCalls[0].max_chars, 3000);
 bridgeCalls = [];
 const cached = await callTool('read', {
   url: 'https://example.com/rust',
-  distill: true
+  distill: true,
+  format: 'auto'
 });
 assert.equal(cached.cached, true, 'cache path must hit');
 assert.equal(cached.distilled, true, 'cache path must set distilled=true');
@@ -195,7 +197,8 @@ const shortExtract = await callTool('read', {
   url: 'https://example.com/rust',
   distill: true,
   max_chars: 10000,
-  query: 'ownership borrowing lifetimes'
+  query: 'ownership borrowing lifetimes',
+  format: 'auto'
 });
 assert.equal(shortExtract.distilled, undefined, 'extract <= budget skips distill');
 assert.equal(bridgeCalls.length, 0);
@@ -206,7 +209,8 @@ const paged = await callTool('read', {
   url: 'https://example.com/rust',
   distill: true,
   max_chars: 1000,
-  offset: 500
+  offset: 500,
+  format: 'auto'
 });
 assert.equal(paged.distilled, undefined, 'offset > 0 should not distill');
 assert.equal(paged.offset, 500);
@@ -217,7 +221,8 @@ bridgeCalls = [];
 const bait = await callTool('read', {
   url: 'https://example.com/bait',
   distill: true,
-  query: 'rust quantum benchmarks'
+  query: 'rust quantum benchmarks',
+  format: 'auto'
 });
 assert.ok(bait.verdict && bait.verdict.bait_switch, 'bait_switch verdict must be attached');
 assert.equal(bait.distilled, undefined, 'bait_switch page must skip distillation');
@@ -228,13 +233,15 @@ bridgeCalls = [];
 const csvDoc = await callTool('read', {
   url: 'https://example.com/data.csv',
   distill: true,
-  query: 'danger 5'
+  query: 'danger 5',
+  format: 'auto'
 });
 assert.equal(csvDoc.distilled, undefined, 'CSV must skip distillation');
 assert.equal(csvDoc.text.split('\n').length, 121, 'all CSV rows preserved');
 const jsonDoc = await callTool('read', {
   url: 'https://example.com/api',
-  distill: true
+  distill: true,
+  format: 'auto'
 });
 assert.equal(jsonDoc.distilled, undefined, 'JSON must skip distillation');
 assert.equal(bridgeCalls.length, 0);
