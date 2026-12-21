@@ -124,7 +124,12 @@ export function extractMetadata(html, baseUrl) {
 }
 
 function encodeMdUrl(url) {
-  return String(url || '').replace(/\(/g, '%28').replace(/\)/g, '%29');
+  return String(url || '').replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/\*/g, '%2A');
+}
+
+function wrapOuterItalic(text) {
+  const clean = String(text || '').replace(/\*/g, '').trim();
+  return clean ? '*' + clean + '*' : '';
 }
 
 // Fandom thumbnail URLs carry the render width in the path
@@ -323,8 +328,8 @@ function tableToMarkdown(inner, baseUrl) {
   const pad = r => { const out = r.slice(); while (out.length < width) out.push(''); return out; };
   const lines = [];
   if (capMatch) {
-    const cap = inlineMarkdown(capMatch[1], baseUrl);
-    if (cap) lines.push('_' + cap + '_', '');
+    const cap = wrapOuterItalic(inlineMarkdown(capMatch[1], baseUrl));
+    if (cap) lines.push(cap, '');
   }
   lines.push('| ' + pad(rows[0]).join(' | ') + ' |');
   lines.push('| ' + Array(width).fill('---').join(' | ') + ' |');
@@ -464,8 +469,8 @@ export function htmlToMarkdown(html, baseUrl) {
     return '\n' + '#'.repeat(Number(lvl)) + ' ' + inlineMarkdown(txt, baseUrl) + '\n';
   });
   t = t.replace(/<div\b[^>]*class="[^"]*\bhatnote\b[^"]*"[^>]*>([\s\S]*?)<\/div>/gi, (_, note) => {
-    const line = inlineMarkdown(note, baseUrl);
-    return line ? '\n_' + line + '_\n' : '\n';
+    const line = wrapOuterItalic(inlineMarkdown(note, baseUrl));
+    return line ? '\n' + line + '\n' : '\n';
   });
   t = t.replace(/<dt\b[^>]*>([\s\S]*?)<\/dt>/gi, (_, dt) => {
     const d = inlineMarkdown(dt, baseUrl);
@@ -512,8 +517,9 @@ export function htmlToMarkdown(html, baseUrl) {
     listLoops++;
   }
   t = t.replace(/<figcaption[^>]*>([\s\S]*?)<\/figcaption>/gi, (_, cap) => {
-    const c = inlineMarkdown(cap, baseUrl);
-    return c ? '\n_Caption: ' + c + '_\n' : '\n';
+    const capMd = inlineMarkdown(cap, baseUrl);
+    const c = capMd ? wrapOuterItalic('Caption: ' + capMd) : '';
+    return c ? '\n' + c + '\n' : '\n';
   });
   t = t.replace(/<hr\b[^>]*>/gi, '\n---\n');
   t = t.replace(/<br\b[^>]*>/gi, '\n');
@@ -551,12 +557,12 @@ export function htmlToMarkdown(html, baseUrl) {
       continue;
     }
     if (prevImgAlt) {
-      const clean1 = collapseWhitespace(ln.replace(/^_Caption:\s*|_+$/g, ''));
+      const clean1 = collapseWhitespace(ln.replace(/^(?:[_*]Caption:\s*|Caption:\s*)|[_*]+$/g, ''));
       if (clean1 === prevImgAlt) {
         prevImgAlt = '';
         continue;
       }
-      const nextClean = collapseWhitespace((rawLines[i + 1] || '').replace(/_+$/g, ''));
+      const nextClean = collapseWhitespace((rawLines[i + 1] || '').replace(/[_*]+$/g, ''));
       if (nextClean && collapseWhitespace(clean1 + ' ' + nextClean) === prevImgAlt) {
         prevImgAlt = '';
         i++;

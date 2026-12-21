@@ -324,7 +324,7 @@ function feedXmlToMarkdown(xml, baseUrl) {
       const summary = collapseWhitespace(((e.match(/<(?:summary|content)[^>]*>([\s\S]*?)<\/(?:summary|content)>/i) || [])[1] || '').replace(/<[^>]*>/g, ' ')).slice(0, 400);
       if (!title) continue;
       lines.push('## ' + (isHttpUrl(href) ? '[' + title + '](' + href + ')' : title));
-      if (dateRaw) lines.push('_' + (parseDateLike(dateRaw, Date.now()) || dateRaw) + '_');
+      if (dateRaw) lines.push('*' + (parseDateLike(dateRaw, Date.now()) || dateRaw) + '*');
       if (summary) lines.push('', summary);
       lines.push('');
       if (isHttpUrl(href)) links.push({ title: title.slice(0, 120), url: href });
@@ -335,7 +335,7 @@ function feedXmlToMarkdown(xml, baseUrl) {
       if (!it.title) continue;
       const href = isHttpUrl(it.link) ? it.link : '';
       lines.push('## ' + (href ? '[' + it.title + '](' + href + ')' : it.title));
-      if (it.date) lines.push('_' + (parseDateLike(it.date, Date.now()) || it.date) + '_');
+      if (it.date) lines.push('*' + (parseDateLike(it.date, Date.now()) || it.date) + '*');
       if (it.desc) lines.push('', it.desc.slice(0, 400));
       lines.push('');
       if (href) links.push({ title: it.title.slice(0, 120), url: href });

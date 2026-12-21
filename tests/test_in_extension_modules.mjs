@@ -50,7 +50,7 @@ const preMd = htmlToMarkdown('<pre><code class="language-rust">fn main() { let v
 assert.ok(preMd.includes('Vec<String>'), 'preformatted generics must not be stripped as HTML tags');
 const wikiHtml = `
   <div id="toc" class="toc"><h2>Contents</h2><ul><li><a href="#Org">1 Org</a></li></ul></div>
-  <i><div class="hatnote">See <a href="/wiki/YoRHa_(Stage_Play)">YoRHa (Stage Play)</a>.</div></i>
+  <i><div class="hatnote">See <a href="/wiki/YoRHa_(Stage_Play)">YoRHa (Stage Play)</a> and <i><a href="/wiki/Project_YoRHa">Project YoRHa</a></i>.</div></i>
   <aside class="portable-infobox"><h2 class="pi-title">YoRHa</h2><div class="pi-data"><h3>Type</h3><div>Elite; <span>Force</span></div></div></aside>
   <h2>Design<a class="headerlink" href="#Design" title="Link to this heading">¶</a></h2>
   <p>The <a href="/wiki/Android">androids</a>, deployed in <i>Hiryū </i>and <a href="/wiki/Aji_(K)">aji [K]</a> with <code><a href="/wiki/Loop">while</a></code>.<sup class="reference"><a href="#cite_note-1"><span class="cite-bracket">&#91;</span>1<span class="cite-bracket">&#93;</span></a></sup></p>
@@ -64,13 +64,13 @@ const wikiHtml = `
 const wikiMd = htmlToMarkdown(wikiHtml, 'https://nier.fandom.com/wiki/YoRHa');
 assert.ok(!wikiMd.includes('## Contents'), 'MediaWiki #toc stripped');
 assert.ok(wikiMd.includes('## Design') && !wikiMd.includes('¶'), 'Sphinx/docs headerlink pilcrow stripped');
-assert.ok(wikiMd.includes('[YoRHa (Stage Play)](https://nier.fandom.com/wiki/YoRHa_%28Stage_Play%29)'), 'hatnote link + paren escaping preserved');
+assert.ok(wikiMd.includes('*See [YoRHa (Stage Play)](https://nier.fandom.com/wiki/YoRHa_%28Stage_Play%29) and [Project YoRHa](https://nier.fandom.com/wiki/Project_YoRHa).*') && !wikiMd.includes('_See '), 'hatnote uses *...* italics without colliding with _ in URLs or nested <i>');
 assert.ok(wikiMd.indexOf('## YoRHa (Infobox)') < wikiMd.indexOf('deployed in'), 'Infobox kept inline at top rather than appended after references');
 assert.ok(wikiMd.includes('[androids](https://nier.fandom.com/wiki/Android), deployed'), 'no stray space before comma');
 assert.ok(wikiMd.includes('[`while`](https://nier.fandom.com/wiki/Loop)'), 'code-wrapped link formatted as [`label`](url), not `[label](url)`');
 assert.ok(wikiMd.includes('*Hiryū* and [aji \\[K\\]](https://nier.fandom.com/wiki/Aji_%28K%29) with') && !wikiMd.includes('[1]'), 'balanced italics, escaped brackets, reference [Numbers] stripped cleanly');
 assert.ok(wikiMd.includes('![9S Black Box (Ver1)](https://static.wikia.nocookie.net/nier/images/5/52/9S_Black_Box.png/revision/latest/scale-to-width-down/400)'), 'lazy data-src image recovered, unwrapped from [![, and upscaled');
-assert.ok(!wikiMd.includes('[![') && !wikiMd.includes('_Caption: 9S Black Box'), 'linked-image [![ wrapper and redundant 2-line caption echo removed');
+assert.ok(!wikiMd.includes('[![') && !wikiMd.includes('Caption: 9S Black Box'), 'linked-image [![ wrapper and redundant 2-line caption echo removed');
 assert.equal((wikiMd.match(/\[Pod 153\]\(https:\/\/nier\.fandom\.com\/wiki\/Pod_153\)/g) || []).length, 1, 'display:none duplicate text link stripped');
 assert.ok(wikiMd.includes('![Pod 153](https://static.wikia.nocookie.net/nier/images/a/a9/Pod_153_Icon.png/revision/latest/scale-to-width-down/400)'), '80x80 portrait kept and upscaled for preview');
 assert.ok(wikiMd.includes('- [Pod 567](https://nier.fandom.com/wiki/Pod_567)') && !wikiMd.includes('Pod 567 Icon'), 'tiny 25x25 inline bullet icon stripped cleanly');
