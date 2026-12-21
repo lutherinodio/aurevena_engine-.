@@ -38,7 +38,7 @@ export function stripTags(html) {
 }
 
 export function collapseWhitespace(text) {
-  return String(text || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  return String(text || '').replace(/[\u00A0 \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 export function cleanText(html) {
@@ -167,10 +167,48 @@ function isTinyIconImg(tag, srcAbs, alt) {
 }
 
 function stripReferenceSups(html) {
-  return String(html || '').replace(/<sup\b[^>]*class="[^"]*\breference\b[^"]*"[^>]*>([\s\S]*?)<\/sup>/gi, (_, inner) => {
-    const txt = decodeEntities(stripTags(inner)).replace(/\s+/g, ' ').replace(/\[\s*([^\]]+?)\s*\]/g, '[$1]').trim();
-    return txt || '';
+  return String(html || '').replace(/<sup\b[^>]*class="[^"]*\breference\b[^"]*"[^>]*>[\s\S]*?<\/sup>/gi, '');
+}
+
+function imgAttr(tag, name) {
+  const re = new RegExp('\\b' + name + '=(?:"([^"]*)"|\'([^\']*)\')', 'i');
+  const m = tag.match(re);
+  return m ? decodeEntities(m[1] !== undefined ? m[1] : m[2]).trim() : '';
+}
+
+function extractImgSrc(tag, baseUrl) {
+  let raw = imgAttr(tag, 'src');
+  if (!raw || /^data:/i.test(raw)) {
+    raw = imgAttr(tag, 'data-src') || imgAttr(tag, 'data-lazy-src') || imgAttr(tag, 'data-original') || raw;
+  }
+  if ((!raw || /^data:/i.test(raw)) && imgAttr(tag, 'data-srcset')) {
+    raw = imgAttr(tag, 'data-srcset').split(',')[0].trim().split(/\s+/)[0] || raw;
+  }
+  const abs = raw ? absUrl(raw, baseUrl) : '';
+  return /^https?:/i.test(abs) ? abs : '';
+}
+
+function extractImgAlt(tag) {
+  const raw = imgAttr(tag, 'alt') || imgAttr(tag, 'data-caption').replace(/<[^>]*>/g, ' ') || '';
+  return collapseWhitespace(raw).replace(/[\[\]]/g, '');
+}
+
+function convertImagesInHtml(html, baseUrl, padSpaces) {
+  let out = String(html || '').replace(/<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi, (full) => {
+    const abs = extractImgSrc(full, baseUrl);
+    const alt = extractImgAlt(full);
+    if (!abs || isTinyIconImg(full, abs, alt)) return '';
+    return full;
   });
+  out = out.replace(/<img\b[^>]*>/gi, (tag) => {
+    const abs = extractImgSrc(tag, baseUrl);
+    if (!abs) return ' ';
+    const alt = extractImgAlt(tag);
+    if (isTinyIconImg(tag, abs, alt)) return '';
+    const md = '![' + (alt || 'image') + '](' + encodeMdUrl(upgradeThumbUrl(abs)) + ')';
+    return padSpaces ? ' ' + md + ' ' : md;
+  });
+  return out;
 }
 
 function stripBalancedTagByMarker(html, openRe, tagName) {
@@ -199,26 +237,7 @@ function stripBalancedTagByMarker(html, openRe, tagName) {
 }
 
 function inlineMarkdown(fragment, baseUrl) {
-  let s = stripReferenceSups(fragment);
-  s = s.replace(/<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi, (full) => {
-    const srcM = full.match(/\bsrc=(?:"([^"]*)"|'([^']*)')/i);
-    const src = srcM ? (srcM[1] !== undefined ? srcM[1] : srcM[2]) : '';
-    const abs = src ? absUrl(decodeEntities(src), baseUrl) : '';
-    const altM = full.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
-    const alt = collapseWhitespace(decodeEntities((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '')).replace(/[\[\]]/g, '');
-    if (!/^https?:/i.test(abs) || isTinyIconImg(full, abs, alt)) return '';
-    return full;
-  });
-  s = s.replace(/<img\b[^>]*\bsrc=(?:"([^"]*)"|'([^']*)')[^>]*>/gi, (tag, s1, s2) => {
-    const src = s1 !== undefined ? s1 : s2;
-    const abs = absUrl(decodeEntities(src), baseUrl);
-    if (!/^https?:/i.test(abs)) return ' ';
-    const altM = tag.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
-    const alt = collapseWhitespace(decodeEntities((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '')).replace(/[\[\]]/g, '');
-    if (isTinyIconImg(tag, abs, alt)) return '';
-    return alt ? ' ![' + alt + '](' + encodeMdUrl(upgradeThumbUrl(abs)) + ') ' : ' ';
-  });
-  s = s.replace(/<img\b[^>]*>/gi, ' ');
+  let s = convertImagesInHtml(stripReferenceSups(fragment), baseUrl, true);
   s = s.replace(/<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_, h1, h2, text) => {
     const href = h1 !== undefined ? h1 : h2;
     const label = collapseWhitespace(decodeEntities(stripTags(text)));
@@ -298,12 +317,11 @@ function convertInfoboxes(html, baseUrl, collected) {
     const lines = [];
     const title = inlineMarkdown((inner.match(/<(?:h1|h2)\b[^>]*>([\s\S]*?)<\/(?:h1|h2)>/i) || [])[1] || '', baseUrl);
     if (title) lines.push('## ' + title + ' (Infobox)', '');
-    const img = inner.match(/<img\b[^>]*\bsrc=(?:"([^"]*)"|'([^']*)')[^>]*>/i);
-    if (img) {
-      const srcVal = img[1] !== undefined ? img[1] : img[2];
-      const alt = ((img[0].match(/\balt=(?:"([^"]*)"|'([^']*)')/i) || [])[1] || '').replace(/[\[\]]/g, '');
-      const src = absUrl(decodeEntities(srcVal), baseUrl);
-      if (/^https?:/i.test(src)) lines.push('![' + alt + '](' + encodeMdUrl(upgradeThumbUrl(src)) + ')', '');
+    const imgM = inner.match(/<img\b[^>]*>/i);
+    if (imgM) {
+      const src = extractImgSrc(imgM[0], baseUrl);
+      const alt = extractImgAlt(imgM[0]);
+      if (src) lines.push('![' + (alt || 'image') + '](' + encodeMdUrl(upgradeThumbUrl(src)) + ')', '');
     }
     const rows = [];
     const dataRe = /<div\b[^>]*pi-data\b[^>]*>\s*<h3\b[^>]*>([\s\S]*?)<\/h3>\s*<div\b[^>]*>([\s\S]*?)<\/div>/gi;
@@ -335,6 +353,7 @@ export function htmlToMarkdown(html, baseUrl) {
   t = stripBalancedTagByMarker(t, /<div\b[^>]*(?:\bid=["']toc["']|\bclass=["'][^"']*\btoc\b[^"']*["'])[^>]*>/gi, 'div');
   t = stripBalancedTagByMarker(t, /<span\b[^>]*style=["'][^"']*display\s*:\s*none[^"']*["'][^>]*>/gi, 'span');
   t = stripBalancedTagByMarker(t, /<div\b[^>]*style=["'][^"']*display\s*:\s*none[^"']*["'][^>]*>/gi, 'div');
+  t = stripBalancedTagByMarker(t, /<span\b[^>]*class=["'][^"']*mw-cite-backlink[^"']*["'][^>]*>/gi, 'span');
   t = stripReferenceSups(t);
   t = t.replace(/<math\b[\s\S]*?<\/math>/gi, (mathEl) => {
     let tex = '';
@@ -393,24 +412,7 @@ export function htmlToMarkdown(html, baseUrl) {
     const d = inlineMarkdown(dt, baseUrl);
     return d ? '\n**' + d + '**\n' : '\n';
   });
-  t = t.replace(/<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi, (full) => {
-    const srcM = full.match(/\bsrc=(?:"([^"]*)"|'([^']*)')/i);
-    const src = srcM ? (srcM[1] !== undefined ? srcM[1] : srcM[2]) : '';
-    const abs = src ? absUrl(decodeEntities(src), baseUrl) : '';
-    const altM = full.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
-    const alt = ((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '').replace(/[\[\]]/g, '');
-    if (!/^https?:/i.test(abs) || isTinyIconImg(full, abs, alt)) return '';
-    return full;
-  });
-  t = t.replace(/<img\b[^>]*\bsrc=(?:"([^"]*)"|'([^']*)')[^>]*>/gi, (tag, s1, s2) => {
-    const src = s1 !== undefined ? s1 : s2;
-    const abs = absUrl(decodeEntities(src), baseUrl);
-    if (!/^https?:/i.test(abs)) return ' ';
-    const altM = tag.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
-    const alt = ((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '').replace(/[\[\]]/g, '');
-    if (isTinyIconImg(tag, abs, alt)) return '';
-    return '![' + alt + '](' + encodeMdUrl(upgradeThumbUrl(abs)) + ')';
-  });
+  t = convertImagesInHtml(t, baseUrl, false);
   t = t.replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, q) => {
     return '\n> ' + inlineMarkdown(q, baseUrl).replace(/\n/g, '\n> ') + '\n';
   });
@@ -419,25 +421,7 @@ export function htmlToMarkdown(html, baseUrl) {
   const itemToMdLines = (item) => {
     // like inlineMarkdown but newline-preserving so nested/converted list
     // content keeps its structure
-    let s = stripReferenceSups(item);
-    s = s.replace(/<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi, (full) => {
-      const srcM = full.match(/\bsrc=(?:"([^"]*)"|'([^']*)')/i);
-      const src = srcM ? (srcM[1] !== undefined ? srcM[1] : srcM[2]) : '';
-      const abs = src ? absUrl(decodeEntities(src), baseUrl) : '';
-      const altM = full.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
-      const alt = collapseWhitespace(decodeEntities((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '')).replace(/[\[\]]/g, '');
-      if (!/^https?:/i.test(abs) || isTinyIconImg(full, abs, alt)) return '';
-      return full;
-    });
-    s = s.replace(/<img\b[^>]*\bsrc=(?:"([^"]*)"|'([^']*)')[^>]*>/gi, (tag, s1, s2) => {
-      const src = s1 !== undefined ? s1 : s2;
-      const abs = absUrl(decodeEntities(src), baseUrl);
-      if (!/^https?:/i.test(abs)) return ' ';
-      const altM = tag.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
-      const alt = collapseWhitespace(decodeEntities((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '')).replace(/[\[\]]/g, '');
-      if (isTinyIconImg(tag, abs, alt)) return '';
-      return alt ? ' ![' + alt + '](' + encodeMdUrl(upgradeThumbUrl(abs)) + ') ' : ' ';
-    });
+    let s = convertImagesInHtml(stripReferenceSups(item), baseUrl, true);
     s = s.replace(/<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_, h1, h2, text) => {
       const href = h1 !== undefined ? h1 : h2;
       const label = collapseWhitespace(decodeEntities(stripTags(text)));

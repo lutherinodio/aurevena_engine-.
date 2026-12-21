@@ -53,6 +53,7 @@ const wikiHtml = `
   <i><div class="hatnote">See <a href="/wiki/YoRHa_(Stage_Play)">YoRHa (Stage Play)</a>.</div></i>
   <aside class="portable-infobox"><h2 class="pi-title">YoRHa</h2><div class="pi-data"><h3>Type</h3><div>Elite; <span>Force</span></div></div></aside>
   <p>The <a href="/wiki/Android">androids</a>, deployed in <i>Hiryū </i>and <a href="/wiki/Aji_(K)">aji [K]</a>.<sup class="reference"><a href="#cite_note-1"><span class="cite-bracket">&#91;</span>1<span class="cite-bracket">&#93;</span></a></sup></p>
+  <p><img alt="9S Black Box" src="data:image/gif;base64,R0lGODlhAQAB" data-src="https://static.wikia.nocookie.net/nier/images/5/52/9S_Black_Box.png/revision/latest/scale-to-width-down/180"></p>
   <p><span style="display:none;"><a href="/wiki/2B">2B</a></span><span typeof="mw:File"><a href="/wiki/2B"><img width="25" height="25" src="https://static.wikia.nocookie.net/nier/images/2b.png/revision/latest/scale-to-width-down/25"></a></span><a href="/wiki/2B">2B</a></p>
 `;
 const wikiMd = htmlToMarkdown(wikiHtml, 'https://nier.fandom.com/wiki/YoRHa');
@@ -60,7 +61,8 @@ assert.ok(!wikiMd.includes('## Contents'), 'MediaWiki #toc stripped');
 assert.ok(wikiMd.includes('[YoRHa (Stage Play)](https://nier.fandom.com/wiki/YoRHa_%28Stage_Play%29)'), 'hatnote link + paren escaping preserved');
 assert.ok(wikiMd.indexOf('## YoRHa (Infobox)') < wikiMd.indexOf('deployed in'), 'Infobox kept inline at top rather than appended after references');
 assert.ok(wikiMd.includes('[androids](https://nier.fandom.com/wiki/Android), deployed'), 'no stray space before comma');
-assert.ok(wikiMd.includes('*Hiryū* and [aji \\[K\\]](https://nier.fandom.com/wiki/Aji_%28K%29).[1]'), 'balanced italics, escaped brackets, compact citation ref');
+assert.ok(wikiMd.includes('*Hiryū* and [aji \\[K\\]](https://nier.fandom.com/wiki/Aji_%28K%29).') && !wikiMd.includes('[1]'), 'balanced italics, escaped brackets, reference [Numbers] stripped cleanly');
+assert.ok(wikiMd.includes('![9S Black Box](https://static.wikia.nocookie.net/nier/images/5/52/9S_Black_Box.png/revision/latest/scale-to-width-down/400)'), 'lazy data-src image recovered and upscaled');
 assert.equal((wikiMd.match(/\[2B\]\(https:\/\/nier\.fandom\.com\/wiki\/2B\)/g) || []).length, 1, 'display:none duplicate text link stripped');
 assert.ok(wikiMd.includes('scale-to-width-down/400'), 'small thumbnail kept and upscaled for preview instead of stripped');
 const jaUnspaced = '1927年に日本初の地下鉄が開業した。焼き菓子レシピは関係ない。2004年に東京メトロが発足し9路線を運営する。';
