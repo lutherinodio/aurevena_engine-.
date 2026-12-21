@@ -168,4 +168,43 @@ const cachedPyRes = await callTool('scout', { query: 'python list class type wit
 assert.equal(cachedPyRes.cached, true);
 assert.ok(cachedPyRes.elapsed_ms < 500, 'cached scout elapsed_ms must reflect lookup time, not stale 4026ms (got ' + cachedPyRes.elapsed_ms + ')');
 
+// 6. local-pages dedupes ?render=fresh variants, strips Markdown images/links from snippets, and skips URLs already present in live results
+storageData['pages|idx'].list.unshift({
+  u: 'https://wiki.example.org/sanctuary?render=fresh',
+  title: 'Sanctuary Suite',
+  host: 'wiki.example.org',
+  chars: 1400,
+  date: Date.now() + 1000,
+  excerpt: '## Sanctuary\n\n![Symbol](https://cdn.example.org/img.png)\nSee [corridors](https://wiki.example.org/exit) where guests stay forever and never leave.'
+}, {
+  u: 'https://wiki.example.org/sanctuary',
+  title: 'Sanctuary Suite',
+  host: 'wiki.example.org',
+  chars: 1400,
+  date: Date.now(),
+  excerpt: '## Sanctuary\n\n![Symbol](https://cdn.example.org/img.png)\nSee [corridors](https://wiki.example.org/exit) where guests stay forever and never leave.'
+}, {
+  u: 'https://other.example.net/x',
+  title: 'Generic Unrelated Page',
+  host: 'other.example.net',
+  chars: 800,
+  date: Date.now(),
+  excerpt: 'Other unrelated sanctuary never leave live duplicate test.'
+});
+const dedupedRes = await callTool('scout', {
+  query: 'stay forever sanctuary never leave',
+  engines: ['bing-rss']
+});
+const sanctuaryHits = dedupedRes.results.filter(r => r.url.startsWith('https://wiki.example.org/sanctuary'));
+assert.equal(sanctuaryHits.length, 1, 'must collapse ?render=fresh duplicate local-pages entries');
+assert.equal(sanctuaryHits[0].url, 'https://wiki.example.org/sanctuary', 'prefers clean query-free URL');
+assert.ok(!sanctuaryHits[0].snippet.includes('![') && !sanctuaryHits[0].snippet.includes('https://'), 'local-pages snippet must strip markdown images/URLs');
+
+const liveDupRes = await callTool('scout', {
+  query: 'Generic Unrelated Page',
+  engines: ['bing-rss']
+});
+const otherHits = liveDupRes.results.filter(r => r.url === 'https://other.example.net/x');
+assert.equal(otherHits.length, 1, 'must not duplicate URL already returned by live engine');
+
 console.log('ALL_CORPUS_VECTOR_RECALL_TESTS_PASSED');

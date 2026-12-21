@@ -51,7 +51,7 @@ export function pushResult(list, seen, item, maxResults) {
 
 export function rrfMerge(lists, maxResults, customWeights) {
   const WEIGHTS = Object.assign({
-    brave: 1, ddg: 1, google: 1, 'bing-rss': 1,
+    brave: 1, ddg: 1, google: 1, 'bing-rss': 1, 'wiki-api': 1.15, sitemap: 1.0,
     europepmc: 0.75, wikipedia: 0.5, 'hacker-news': 0.5, stackexchange: 0.5, 'google-news': 0.5
   }, customWeights || {});
   const scores = new Map();
@@ -70,6 +70,7 @@ export function rrfMerge(lists, maxResults, customWeights) {
         if (!prev.snippet && r.snippet) prev.snippet = r.snippet;
         if (!prev.sitelinks && Array.isArray(r.sitelinks) && r.sitelinks.length > 0) prev.sitelinks = r.sitelinks;
         if (!prev.publisher_url && r.publisher_url) prev.publisher_url = r.publisher_url;
+        if (r.source_engine === 'wiki-api' && prev.source_engine !== 'wiki-api') prev.source_engine = 'wiki-api';
         if (Array.isArray(r.flags) && r.flags.length > 0) {
           prev.flags = Array.from(new Set((prev.flags || []).concat(r.flags)));
         }
@@ -1285,12 +1286,14 @@ export async function discoverSitePages(siteFilter, queryTerms, opts) {
   const entries = indexData ? indexData.entries : [];
   const origin = (indexData && indexData.origin) || siteInfo.origin;
   const weighted = terms ? buildWeightedQueryTokens(terms).weighted : [];
+  const termsLower = terms.toLowerCase();
   const scoredEntries = entries.map((e, idx) => {
     const hay = (e.label + ' ' + e.path).toLowerCase();
     let hitW = 0;
     for (const t of weighted) {
       if (tokenMatchesText(hay, t.low)) hitW += t.w;
     }
+    if (termsLower && e.label.toLowerCase() === termsLower) hitW += 10;
     return { e, idx, hitW };
   });
   scoredEntries.sort((a, b) => {
@@ -1300,18 +1303,34 @@ export async function discoverSitePages(siteFilter, queryTerms, opts) {
     return a.idx - b.idx;
   });
 
-  let results = wikiSearchResults.slice(0, maxResults);
-  if (results.length === 0 && scoredEntries.length > 0) {
+  const engineTag = siteInfo.kind === 'mediawiki-api' ? 'wiki-api' : 'sitemap';
+  const results = [];
+  const seenResultUrls = new Set();
+  for (const r of wikiSearchResults) {
+    if (results.length >= maxResults) break;
+    const key = normalizeUrl(r.url);
+    if (seenResultUrls.has(key)) continue;
+    seenResultUrls.add(key);
+    results.push(r.snippet ? r : Object.assign({}, r, { snippet: '[site index] ' + r.title }));
+  }
+  if (results.length < maxResults && scoredEntries.length > 0) {
     const picked = terms
-      ? scoredEntries.filter(x => x.hitW > 0).slice(0, maxResults)
-      : scoredEntries.filter(x => !x.e.utility).slice(0, maxResults);
-    const pool = picked.length > 0 ? picked : (terms ? [] : scoredEntries.slice(0, maxResults));
-    results = pool.map(x => ({
-      title: x.e.label,
-      url: origin + x.e.path,
-      snippet: x.e.lastmod ? ('[site index · updated ' + x.e.lastmod + '] ' + x.e.path) : ('[site index] ' + x.e.path),
-      source_engine: siteInfo.kind === 'mediawiki-api' ? 'wiki-api' : 'sitemap'
-    }));
+      ? scoredEntries.filter(x => x.hitW > 0 && !x.e.utility)
+      : scoredEntries.filter(x => !x.e.utility);
+    const pool = picked.length > 0 ? picked : (terms ? [] : scoredEntries);
+    for (const x of pool) {
+      if (results.length >= maxResults) break;
+      const u = origin + x.e.path;
+      const key = normalizeUrl(u);
+      if (seenResultUrls.has(key)) continue;
+      seenResultUrls.add(key);
+      results.push({
+        title: x.e.label,
+        url: u,
+        snippet: x.e.lastmod ? ('[site index · updated ' + x.e.lastmod + '] ' + x.e.path) : ('[site index] ' + x.e.path),
+        source_engine: engineTag
+      });
+    }
   }
 
   const wantFullMap = mapSite || !terms;

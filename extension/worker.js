@@ -711,15 +711,26 @@ export async function executeSearch(args, validatedQuery) {
   if (toVerify.length > 0) await verifyRedirects(toVerify, toVerify.length);
   // local corpus injection: pages previously fetched by this engine, matched
   // on query tokens against title+excerpt — injected after all flag passes so
-  // they carry no flags and are not demoted
+  // they carry no flags and are not demoted, skipping URLs already in results[]
   if (!newsMode) {
     try {
+      const existingLocalKeys = new Set();
+      for (const r of results) {
+        if (r && r.url) {
+          existingLocalKeys.add(normalizeUrl(r.url));
+          existingLocalKeys.add(canonicalLocalKey(r.url));
+        }
+      }
       const local = await findLocalPages(query, siteFilter);
-      for (const meta of local) {
+      for (let i = local.length - 1; i >= 0; i--) {
+        const meta = local[i];
+        if (existingLocalKeys.has(normalizeUrl(meta.u)) || existingLocalKeys.has(canonicalLocalKey(meta.u))) continue;
+        existingLocalKeys.add(normalizeUrl(meta.u));
+        existingLocalKeys.add(canonicalLocalKey(meta.u));
         results.unshift({
           title: meta.title,
           url: meta.u,
-          snippet: '[from your pages · ' + meta.host + '] ' + (meta.excerpt || '').slice(0, 180),
+          snippet: '[from your pages · ' + meta.host + '] ' + formatLocalSnippet(meta.excerpt || ''),
           source_engine: 'local-pages',
           publisher_url: meta.u
         });
@@ -737,14 +748,14 @@ export async function executeSearch(args, validatedQuery) {
   }
 
   // Semantic re-rank: bridge MiniLM (int8 ONNX) embeds the query and each
-  // unflagged result; unflagged rows are reordered by cosine. Flagged rows
-  // keep their demoted tail position regardless of semantic score. Purely an
-  // enhancement — any bridge failure leaves the lexical order untouched.
+  // unflagged, non-local result; unflagged rows are reordered by cosine.
+  // Flagged rows keep their demoted tail and local-pages stay pinned at head.
   if (!newsMode && results.length >= 4) {
     try {
       const unflaggedIdx = [];
       const texts = [];
       for (let i = 0; i < results.length && unflaggedIdx.length < 16; i++) {
+        if (results[i].source_engine === 'local-pages') continue;
         if (!(Array.isArray(results[i].flags) && results[i].flags.length > 0)) {
           unflaggedIdx.push(i);
           texts.push((results[i].title || '') + '. ' + (results[i].snippet || ''));
@@ -1365,6 +1376,30 @@ const LOCAL_STOP_WORDS = new Set([
   'notes', 'info', 'overview', 'example', 'examples'
 ]);
 
+const LOCAL_NOISE_PARAMS = ['render', 'cb', 'cachebust', 'useskin', 'mobileaction'];
+
+function canonicalLocalKey(rawUrl) {
+  const norm = normalizeUrl(rawUrl);
+  try {
+    const u = new URL(norm);
+    for (const p of LOCAL_NOISE_PARAMS) u.searchParams.delete(p);
+    if (u.pathname.length > 1 && u.pathname.endsWith('/')) u.pathname = u.pathname.slice(0, -1);
+    return u.href;
+  } catch (e) { return norm; }
+}
+
+function formatLocalSnippet(excerpt) {
+  const cleaned = String(excerpt || '')
+    .replace(/!\[([^\]]*)\]\([^)]*(?:\)|$)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*(?:\)|$)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length <= 180) return cleaned;
+  return cleaned.slice(0, 177).replace(/\s+\S*$/, '') + '…';
+}
+
 async function findLocalPages(query, siteFilter) {
   const cleanQ = stripSearchOperators(query) || query;
   const { weighted } = buildWeightedQueryTokens(cleanQ);
@@ -1431,8 +1466,17 @@ async function findLocalPages(query, siteFilter) {
       scored.push({ meta: meta, score: combined });
     }
   }
-  scored.sort((a, b) => b.score - a.score || b.meta.date - a.meta.date);
-  return scored.slice(0, 2).map(s => s.meta);
+  scored.sort((a, b) => b.score - a.score || (a.meta.u.length - b.meta.u.length) || b.meta.date - a.meta.date);
+  const picked = [];
+  const seenKeys = new Set();
+  for (const s of scored) {
+    const cKey = canonicalLocalKey(s.meta.u);
+    if (seenKeys.has(cKey)) continue;
+    seenKeys.add(cKey);
+    picked.push(s.meta);
+    if (picked.length >= 2) break;
+  }
+  return picked;
 }
 
 // --- flag classifier (decision model) ---------------------------------------
@@ -1960,8 +2004,11 @@ function stripEmptyFlags(results) {
 function dedupeNearTitles(results) {
   const kept = [];
   const seenSigs = new Set();
+  const seenUrls = new Set();
   const toks = r => (r.title || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w.length > 2);
   for (const r of results) {
+    const uKey = r && r.url ? normalizeUrl(r.url) : '';
+    if (uKey && seenUrls.has(uKey)) continue;
     const sig = dedupeTitleKey(r);
     if (sig && seenSigs.has(sig)) continue;
     const rt = toks(r);
@@ -1981,6 +2028,7 @@ function dedupeNearTitles(results) {
       return sameHost ? ratio >= 0.80 : ratio >= 0.85;
     });
     if (!isDup) {
+      if (uKey) seenUrls.add(uKey);
       if (sig) seenSigs.add(sig);
       kept.push(r);
     }

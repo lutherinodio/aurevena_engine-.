@@ -52,6 +52,22 @@ const sandbox = {
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
     }
+    if (u.startsWith('https://heroes.fandom.com/es/api.php')) {
+      return new Response(JSON.stringify({
+        parse: {
+          title: 'Sylar',
+          text: '<div class="mw-parser-output"><p>' + 'Sylar es el antagonista principal en la serie Heroes con telequinesis y habilidades multiples aprendidas durante la serie. '.repeat(3) + '</p></div>'
+        }
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (u.startsWith('https://terraria.wiki.gg/api.php')) {
+      return new Response(JSON.stringify({
+        parse: {
+          title: 'Zenith',
+          text: '<div class="mw-parser-output"><p>' + 'The Zenith is a Hardmode, post-Moon Lord melee weapon crafted using multiple swords across Terraria progression. '.repeat(3) + '</p></div>'
+        }
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
     if (u.startsWith('https://heroes.fandom.com/api.php')) {
       if (u.includes('list=allpages')) {
         if (u.includes('apcontinue=Sylar')) {
@@ -280,5 +296,14 @@ await assert.rejects(
   () => callTool('scout', { query: 'captcha-sorry verification test', engines: ['google'] }),
   /anti-bot challenge/
 );
+
+// 7. Localized Fandom /es/wiki/ and wiki.gg pages use MediaWiki API cleanly
+const esFandom = await callTool('read', { url: 'https://heroes.fandom.com/es/wiki/Sylar', format: 'auto' });
+assert.equal(esFandom.source, 'mediawiki-markdown');
+assert.ok(esFandom.text.includes('antagonista principal'));
+
+const wikiGg = await callTool('read', { url: 'https://terraria.wiki.gg/wiki/Zenith', format: 'auto' });
+assert.equal(wikiGg.source, 'mediawiki-markdown');
+assert.ok(wikiGg.text.includes('post-Moon Lord'));
 
 console.log('ALL_SITE_DISCOVERY_TESTS_PASSED');

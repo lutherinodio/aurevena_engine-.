@@ -13,8 +13,10 @@ export function mediawikiApiTarget(parsed) {
   const host = parsed.hostname.toLowerCase();
   let apiPath = '';
   let hostLang = '';
-  if (/(^|\.)fandom\.com$/.test(host)) {
+  let allowLangPrefix = false;
+  if (/(^|\.)(fandom\.com|wiki\.gg)$/.test(host)) {
     apiPath = '/api.php';
+    allowLangPrefix = true;
   } else if (/(^|\.)miraheze\.org$/i.test(host)) {
     // Miraheze farm: MediaWiki with /w/api.php, same as Wikimedia
     apiPath = '/w/api.php';
@@ -26,10 +28,19 @@ export function mediawikiApiTarget(parsed) {
     return null;
   }
   let title = '';
-  const m = parsed.pathname.match(/^\/wiki\/(.+?)\/?$/);
+  const pathRe = allowLangPrefix
+    ? /^\/(?:([a-z]{2,3}(?:-[a-z0-9]{2,4})?)\/)?wiki\/(.+?)\/?$/i
+    : /^\/wiki\/(.+?)\/?$/;
+  const m = parsed.pathname.match(pathRe);
   if (m) {
-    try { title = decodeURIComponent(m[1]).replace(/_/g, ' '); } catch (e) { title = m[1].replace(/_/g, ' '); }
-  } else if (/^\/w\/index\.php$/i.test(parsed.pathname)) {
+    const langPrefix = allowLangPrefix && m[1] ? m[1].toLowerCase() : '';
+    const rawSlug = allowLangPrefix ? m[2] : m[1];
+    if (langPrefix) {
+      apiPath = '/' + langPrefix + apiPath;
+      if (!hostLang) hostLang = langPrefix.split('-')[0];
+    }
+    try { title = decodeURIComponent(rawSlug).replace(/_/g, ' '); } catch (e) { title = rawSlug.replace(/_/g, ' '); }
+  } else if (/^\/(?:[a-z]{2,3}(?:-[a-z0-9]{2,4})?\/)?w\/index\.php$/i.test(parsed.pathname)) {
     // /w/index.php?title=X (&oldid=) is a common link form that previously
     // skipped the API path entirely; the parse API with redirects=1 serves
     // the current revision for oldid links — imperfect for pinned revisions,
