@@ -167,6 +167,12 @@ const sandbox = {
                   { title: 'Private Sitelink', url: 'https://www.google.com/goto?url=CAES_PRIVATE' }
                 ]
               },
+              {
+                title: 'Python Asyncio Video Tutorial',
+                url: 'https://www.youtube.com/watch?v=directSurlTest',
+                snippet: 'Direct data-surl video card bypassing /goto.',
+                age: ''
+              },
               { title: 'Blocked Private Target', url: 'https://www.google.com/goto?url=CAES_PRIVATE', snippet: 'Should be rejected by SSRF guard.', age: '' },
               { title: 'Gated Target', url: 'https://www.google.com/goto?url=CAES_GATED', snippet: 'Should surface a verification warning without bypassing.', age: '' }
             ],
@@ -252,12 +258,13 @@ const gRes = await callTool('scout', {
 });
 assert.equal(gRes.engine, 'google');
 assert.ok(!lastGoogleTabUrl.includes('udm=14') && lastGoogleTabUrl.includes('tbs=qdr:w'));
-assert.equal(gRes.results.length, 1, 'SSRF 302 target dropped, clean target resolved');
-assert.equal(gRes.results[0].url, 'https://docs.python.org/3/howto/asyncio.html');
-assert.equal(gRes.results[0].date, '2026-10-24');
-assert.equal(gRes.results[0].sitelinks.length, 1);
-assert.equal(gRes.results[0].sitelinks[0].title, 'Coroutines and Tasks');
-assert.equal(gRes.results[0].sitelinks[0].url, 'https://docs.python.org/3/library/asyncio-task.html');
+assert.equal(gRes.results.length, 2, 'SSRF and gated 302 targets dropped; clean 302 + direct URL kept');
+assert.ok(gRes.results.some(r => r.url === 'https://docs.python.org/3/howto/asyncio.html' && r.date === '2026-10-24'));
+assert.ok(gRes.results.some(r => r.url === 'https://www.youtube.com/watch?v=directSurlTest'));
+const docsRow = gRes.results.find(r => r.url === 'https://docs.python.org/3/howto/asyncio.html');
+assert.equal(docsRow.sitelinks.length, 1);
+assert.equal(docsRow.sitelinks[0].title, 'Coroutines and Tasks');
+assert.equal(docsRow.sitelinks[0].url, 'https://docs.python.org/3/library/asyncio-task.html');
 assert.equal(gRes.ai_overview.untrusted, true);
 assert.ok(gRes.ai_overview.summary.includes('Python asyncio'));
 assert.equal(gRes.ai_overview.sources.length, 1);

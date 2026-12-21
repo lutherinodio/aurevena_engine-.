@@ -462,8 +462,16 @@ export function googleExtract(maxResults) {
     }
     const rawSources = [];
     const seenSrc = new Set();
+    const directAttrUrl = (el, scopeCard) => {
+      const host = el && el.closest ? el.closest('[data-surl], [data-curl]') : null;
+      if (!host) return '';
+      if (scopeCard && host !== scopeCard && !scopeCard.contains(host)) return '';
+      if (host.querySelectorAll('h3, [role="heading"]').length > 1) return '';
+      const cand = (host.getAttribute('data-surl') || host.getAttribute('data-curl') || '').trim();
+      return isOutboundGoogleCandidate(cand) && !/google\.com\/goto\?/i.test(cand) ? cand : '';
+    };
     const pushSource = (a) => {
-      const url = decodeHref(a.getAttribute('href') || '');
+      let url = directAttrUrl(a, null) || decodeHref(a.getAttribute('href') || '');
       if (!isOutboundGoogleCandidate(url) || seenSrc.has(url)) return;
       seenSrc.add(url);
       let title = (a.getAttribute('aria-label') || a.textContent || '').replace(/\s+/g, ' ').trim();
@@ -495,12 +503,21 @@ export function googleExtract(maxResults) {
     if (!a) continue;
     if (a.closest('#tads, #bottomads, [data-text-ad], [data-dtld], .pOOWX, .CKgc1d, [data-dvz-sf="aio"], [data-aioc]')) continue;
     const rawHref = a.getAttribute('href') || '';
-    const url = decodeHref(rawHref);
-    if (!isOutboundGoogleCandidate(url)) continue;
+    const card = a.closest('div[data-hveid], div.MjjYud, div.g') || (a.parentElement && a.parentElement.parentElement && a.parentElement.parentElement.parentElement);
     const title = (h3.textContent || '').replace(/\s+/g, ' ').trim();
+    const surlHost = a.closest('[data-surl], [data-curl]');
+    let url = '';
+    if (surlHost && (!card || card.contains(surlHost) || surlHost === card) && surlHost.querySelectorAll('h3, [role="heading"]').length <= 1) {
+      const directCand = (surlHost.getAttribute('data-surl') || surlHost.getAttribute('data-curl') || '').trim();
+      if (isOutboundGoogleCandidate(directCand) && !/google\.com\/goto\?/i.test(directCand)) url = directCand;
+    }
+    if (!url) url = decodeHref(rawHref);
+    if (/^https?:\/\/(?:www\.)?google\.com\/goto\?/i.test(url) && /^https?:\/\/[^\s…›]+$/i.test(title) && !title.includes('...')) {
+      if (isOutboundGoogleCandidate(title)) url = title;
+    }
+    if (!isOutboundGoogleCandidate(url)) continue;
     if (!title || seen.has(url)) continue;
     seen.add(url);
-    const card = a.closest('div[data-hveid], div.MjjYud, div.g') || (a.parentElement && a.parentElement.parentElement && a.parentElement.parentElement.parentElement);
     let snippet = '';
     const sitelinks = [];
     if (card) {
@@ -635,28 +652,31 @@ async function _searchGoogleTab(query, maxResults, lang, freshness) {
     chrome.tabs.remove(tab.id).catch(() => {});
   }
 
-  // Google wraps outbound links in /goto?url=CAES... tokens; resolve 302 Location
-  // headers in small concurrent batches without bypassing any verification gate.
+  // Google wraps general web links in /goto?url=CAES... tokens; video cards and
+  // bare-URL headings already carry direct URLs, saving /goto budget for web cards.
   const isGotoUrl = (u) => /^https?:\/\/(?:www\.)?google\.com\/goto\?/i.test(String(u || ''));
   const gotoMap = new Map();
   const orgBudget = Math.min(list.length, Math.max(Number(maxResults) || 10, 4));
   const queueGoto = (u, cap) => {
     if (isGotoUrl(u) && !gotoMap.has(u) && gotoMap.size < cap) gotoMap.set(u, null);
   };
-  for (const r of list.slice(0, orgBudget)) queueGoto(r.url, 16);
+  for (const r of list.slice(0, orgBudget)) queueGoto(r.url, 12);
   if (aiOverview && Array.isArray(aiOverview.sources)) {
-    for (const s of aiOverview.sources.slice(0, 8)) queueGoto(s && s.url, 18);
+    for (const s of aiOverview.sources.slice(0, 6)) queueGoto(s && s.url, 16);
   }
-  for (const r of list.slice(0, 2)) {
-    if (Array.isArray(r.sitelinks)) {
-      for (const s of r.sitelinks) queueGoto(s && s.url, 12);
+  if (gotoMap.size < 8) {
+    for (const r of list.slice(0, 2)) {
+      if (Array.isArray(r.sitelinks)) {
+        for (const s of r.sitelinks) queueGoto(s && s.url, 8);
+      }
     }
   }
   let gotoGatedCount = 0;
   if (gotoMap.size > 0) {
     const rawKeys = Array.from(gotoMap.keys());
-    const BATCH_SIZE = 4;
+    const BATCH_SIZE = 2;
     for (let i = 0; i < rawKeys.length; i += BATCH_SIZE) {
+      if (i > 0) await sleep(220);
       const batch = rawKeys.slice(i, i + BATCH_SIZE);
       await Promise.all(batch.map(async (rawUrl) => {
         try {
