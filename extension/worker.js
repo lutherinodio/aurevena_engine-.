@@ -194,7 +194,11 @@ function clampInt(v, def, min, max, key) {
 
 // Validate engines / exclude_engines and produce the chain filter.
 function buildEngineFilter(args) {
-  const pick = (v) => Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().toLowerCase()) : null;
+  const normEng = x => {
+    const k = String(x || '').trim().toLowerCase();
+    return k === 'ddg-browser' ? 'ddg' : k;
+  };
+  const pick = (v) => Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()).map(normEng) : null;
   const engines = pick(args ? args.engines : null);
   const exclude = pick(args ? args.exclude_engines : null);
   // One selector per call: combining both creates ambiguous chains.
@@ -354,6 +358,7 @@ async function buildNewsValue(newsOut, query, lang, verify, trustMap, context, f
   if (flaggedNews.length > 0) {
     taggedNews = taggedNews.slice().sort((a, b) => ((a.flags && a.flags.length) ? 1 : 0) - ((b.flags && b.flags.length) ? 1 : 0));
   }
+  stripDdgSourceTags(taggedNews);
   const value = {
     query: query,
     engine: newsOut.engine,
@@ -373,6 +378,14 @@ async function buildNewsValue(newsOut, query, lang, verify, trustMap, context, f
     value.warnings = newsOut.errors;
   }
   return value;
+}
+
+function stripDdgSourceTags(results) {
+  if (!Array.isArray(results)) return results;
+  for (const r of results) {
+    if (r && (r.source_engine === 'ddg' || r.source_engine === 'ddg-browser')) delete r.source_engine;
+  }
+  return results;
 }
 
 export async function executeSearch(args, validatedQuery) {
@@ -471,7 +484,7 @@ export async function executeSearch(args, validatedQuery) {
   let chain = [
     ...(explicitBrave ? [{ name: 'brave', kind: 'primary', run: () => searchBrave(query, poolSize) }] : []),
     ...(seSiteExplicit ? [seEntry] : []),
-    { name: 'ddg-browser', kind: 'browser', run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness) },
+    { name: 'ddg', kind: 'browser', run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness) },
     { name: 'europepmc', kind: 'api', run: () => searchEuropePmc(apiKwQuery, maxResults, freshness) },
     { name: 'hacker-news', kind: 'api', run: () => searchHackerNews(apiKwQuery, maxResults) },
     ...((explicitSe && !seSiteExplicit) ? [seEntry] : []),
@@ -598,15 +611,15 @@ export async function executeSearch(args, validatedQuery) {
   let cleanPrimaryCount = results.filter(r => !r.flags || r.flags.length === 0).length;
   // Proactive distilled fusion: long conversational agent queries often yield
   // <3 clean DDG hits verbatim; blend a distilled keyword query before falling back.
-  if (!merge && (!engFilter || !engFilter.explicit) && engine === 'ddg-browser' && results.length > 0
+  if (!merge && (!engFilter || !engFilter.explicit) && engine === 'ddg' && results.length > 0
       && cleanPrimaryCount < Math.min(3, maxResults) && kwQuery !== query && kwQuery.split(/\s+/).length >= 2) {
     try {
-      await engineGap('ddg-browser');
+      await engineGap('ddg');
       const compactFound = await searchDuckDuckGoBrowser(kwQuery, poolSize, lang, false, freshness);
       if (Array.isArray(compactFound) && compactFound.length > 0) {
         const refinedCompact = rankPrimaryResults(query, compactFound, maxResults, rankOpts)
           .slice(0, maxResults)
-          .map(r => Object.assign({ source_engine: 'ddg-browser' }, r));
+          .map(r => Object.assign({ source_engine: 'ddg' }, r));
         if (refinedCompact.length > 0) {
           results = rrfMerge([results, refinedCompact], maxResults);
           normalizeResultDates(results, Date.now());
@@ -771,6 +784,7 @@ export async function executeSearch(args, validatedQuery) {
     throw new Error('search failed on all engines: ' + (errors.length ? errors.join(' | ') : '0 results'));
   }
 
+  stripDdgSourceTags(results);
   const value = {
     query: query,
     engine: engine,
@@ -1610,6 +1624,7 @@ export async function engineCanary(name, query) {
       if (!r.length) throw new Error('canary returned no results for "' + q + '"');
       return r;
     }
+    case 'ddg':
     case 'ddg-browser': {
       const r = await searchDuckDuckGoBrowser(q, 3, lang);
       if (!r.length) throw new Error('canary returned no results for "' + q + '"');

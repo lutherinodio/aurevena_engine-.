@@ -11,9 +11,9 @@ import {
 import { recordEngineStat } from './telemetry.js';
 
 // All engines are keyless: public APIs (wikipedia/europepmc/hacker-news/
-// stackexchange/google-news/bing-rss) plus tab-based scraping (ddg-browser,
+// stackexchange/google-news/bing-rss) plus tab-based search (ddg,
 // brave on explicit request). No API-key machinery.
-export const KNOWN_ENGINES = ['brave', 'ddg-browser', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
+export const KNOWN_ENGINES = ['brave', 'ddg', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
 
 export function pushResult(list, seen, item, maxResults) {
   if (!item || typeof item.title !== 'string' || typeof item.url !== 'string') return false;
@@ -51,7 +51,7 @@ export function pushResult(list, seen, item, maxResults) {
 
 export function rrfMerge(lists, maxResults, customWeights) {
   const WEIGHTS = Object.assign({
-    brave: 1, 'ddg-browser': 1, 'bing-rss': 1,
+    brave: 1, ddg: 1, 'bing-rss': 1,
     europepmc: 0.75, wikipedia: 0.5, 'hacker-news': 0.5, stackexchange: 0.5, 'google-news': 0.5
   }, customWeights || {});
   const scores = new Map();
@@ -359,14 +359,14 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
     throw new Error('ddg: retry budget exhausted before any retry chain could run');
   }
   if (shouldRetryLite) {
-    await engineGap('ddg-browser');
+    await engineGap('ddg');
     return _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, false, true, deadline);
   }
   if (shouldWidenFreshness) {
-    await engineGap('ddg-browser');
+    await engineGap('ddg');
     return _searchDdgTab(query, maxResults, lang, _isDistilledRetry, '', true, false, deadline);
   }
-  await engineGap('ddg-browser');
+  await engineGap('ddg');
   return _searchDdgTab(shouldRetryCompact, maxResults, lang, true, '', true, false, deadline);
 }
 
@@ -651,7 +651,7 @@ export async function searchNewsChain(query, maxResults, lang, engFilter, merge,
 
   const poolSize = Math.min(18, Math.max(maxResults * 2, 14));
   for (const entry of [
-    { name: 'ddg-browser', primary: true, run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness) },
+    { name: 'ddg', primary: true, run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness) },
     { name: 'wikipedia', primary: false, run: () => searchWikipedia(query, maxResults, lang) }
   ]) {
     if (engFilter && !engFilter.allowed.includes(entry.name)) continue;
