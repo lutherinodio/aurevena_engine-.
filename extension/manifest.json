@@ -15,7 +15,7 @@
   "manifest_version": 3,
   "mcp_tools": [
     {
-      "description": "Explore the web or news in any language. Leave `engines` omitted for general queries — never pick `stackexchange`, `hacker-news`, `europepmc`, `wikipedia`, or `brave` for broad topics. Returns ranked links with dates and trust flags; supports `lang`, `freshness`, `news`, `merge`, `fetch_top` (0-5 inline reads), `verify`, `map_site`/`map_limit`, and ranking `context`. Operators (`site:`, `-term`) route cleanly; `site:\u003cwiki-or-wikidot\u003e` maps site paths in `site_map.paths[]`.",
+      "description": "Explore the web or news in any language. Leave `engines` omitted for general queries — never pick `stackexchange`, `hacker-news`, `europepmc`, `wikipedia`, `brave`, or `google` for broad topics. Returns ranked links with dates and trust flags; supports `lang`, `freshness`, `news`, `merge`, `fetch_top` (0-5 inline reads), `verify`, `map_site`/`map_limit`, and ranking `context`. Operators (`site:`, `-term`) route cleanly; `site:\u003cwiki-or-wikidot\u003e` maps site paths in `site_map.paths[]`.",
       "inputSchema": {
         "properties": {
           "content_chars": {
@@ -31,7 +31,7 @@
             "type": "string"
           },
           "engines": {
-            "description": "Leave omitted for general web search. Do NOT pass stackexchange, hacker-news, europepmc, wikipedia, or brave for general queries.",
+            "description": "Leave omitted for general web search. Do NOT pass stackexchange, hacker-news, europepmc, wikipedia, brave, or google for general queries.",
             "items": {
               "type": "string"
             },

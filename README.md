@@ -14,7 +14,7 @@ Activate the loopback bridge per host via `./scripts/start-bridge.sh` to unlock 
 
 | Command | Purpose & Key Options |
 |---|---|
-| `scout` | Keyless web/news search (`10` default, `1–20` via `max_results`), `news`/`freshness`, multi-engine RRF `merge`, inline `fetch_top` (`0–5`), wiki/sitemap `site:<host>` mapping (`map_site`/`map_limit` `1–500`), query/topic guards (`<= 20` words). Leave `engines` omitted for broad search (`ddg`, `bing-rss`, `google-news`, `wikipedia`, `europepmc`, `hacker-news`, `stackexchange`, explicit `brave`). |
+| `scout` | Keyless web/news search (`10` default, `1–20` via `max_results`), `news`/`freshness`, multi-engine RRF `merge`, inline `fetch_top` (`0–5`), wiki/sitemap `site:<host>` mapping (`map_site`/`map_limit` `1–500`), query/topic guards (`<= 20` words). Leave `engines` omitted for broad search (`ddg`, `bing-rss`, `google-news`, `wikipedia`, `europepmc`, `hacker-news`, `stackexchange`, explicit `brave` or `google`). |
 | `read` | Clean Markdown reader for HTML, GitHub `/blob/`, EuropePMC/PubMed, RSS/Atom, sitemaps, PDFs, and YouTube (`1` `url` or `1–12` `urls`). Defaults to `format: "readable"` (`auto`/`markdown`/`text` return structured JSON with `outline`, `next_offset`, `links`, and `verdict`); supports `query` section filtering, `distill: true`, `max_chars`/`offset` pagination, `include_links` (up to `200`), and `save: true` (`~/fetched-pages`). |
 | `pulse` | Direct X/Twitter status reading (tab + API/oEmbed) with Google News mentions fallback (`handle`, `url`, or `query`). |
 | `dispatch` | Re-tests failing engines/sites/fetches (`report`) or reviews saved reports (`action: "review"`) and files via `se-bridge` or returns a pre-filled GitHub Issue URL. |

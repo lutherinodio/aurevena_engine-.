@@ -7,6 +7,8 @@ import { webcrypto } from 'node:crypto';
 
 const extDir = process.env.SE_EXT_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../extension');
 const storageData = {};
+const tabUrls = {};
+let lastGoogleTabUrl = '';
 let messageHandler = null;
 
 const sandbox = {
@@ -87,6 +89,12 @@ const sandbox = {
         ]), { status: 200, headers: { 'content-type': 'application/json' } });
       }
     }
+    if (u === 'https://www.google.com/goto?url=CAES_DOCS') {
+      return new Response(null, { status: 302, headers: { location: 'https://docs.python.org/3/howto/asyncio.html' } });
+    }
+    if (u === 'https://www.google.com/goto?url=CAES_PRIVATE') {
+      return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/secret' } });
+    }
     if (u === 'https://hub.example.org/index') {
       const anchors = Array.from({ length: 80 }, (_, i) => `<a href="https://hub.example.org/page-${i}">Page ${i}</a>`).join(' ');
       return new Response(`<!doctype html><html><head><title>Hub Index</title></head><body><main>${anchors}<p>${'Hub directory listing of wiki pages. '.repeat(12)}</p></main></body></html>`, {
@@ -116,7 +124,37 @@ const sandbox = {
         }
       }
     },
-    tabs: { query: async () => [], create: async () => { throw new Error('no tab'); }, remove: async () => {} },
+    tabs: {
+      query: async () => [],
+      create: async ({ url }) => {
+        if (String(url).startsWith('https://www.google.com/search')) {
+          lastGoogleTabUrl = String(url);
+          tabUrls[77] = lastGoogleTabUrl;
+          return { id: 77, status: 'complete', url: lastGoogleTabUrl, title: 'Google Search' };
+        }
+        throw new Error('no tab');
+      },
+      get: async (id) => tabUrls[id] ? { id, status: 'complete', url: tabUrls[id], title: 'Google Search' } : null,
+      remove: async (id) => { delete tabUrls[id]; }
+    },
+    scripting: {
+      executeScript: async ({ target }) => {
+        const tabUrl = tabUrls[target && target.tabId] || '';
+        if (tabUrl.includes('captcha-sorry')) {
+          return [{ result: { challenge: true, pageTitle: 'https://www.google.com/sorry/index', results: [] } }];
+        }
+        return [{
+          result: {
+            challenge: false,
+            pageTitle: 'python asyncio internals - Google Search',
+            results: [
+              { title: 'How asyncio works', url: 'https://www.google.com/goto?url=CAES_DOCS', snippet: 'Guide to asyncio tasks and event loops.', age: 'Oct 24, 2026' },
+              { title: 'Blocked Private Target', url: 'https://www.google.com/goto?url=CAES_PRIVATE', snippet: 'Should be rejected by SSRF guard.', age: '' }
+            ]
+          }
+        }];
+      }
+    },
     antigem: { readFile: async () => { throw new Error('ENOENT'); } }
   }
 };
@@ -177,5 +215,22 @@ const fandomFullMap = await callTool('scout', { query: 'site:heroes.fandom.com i
 assert.equal(fandomFullMap.site_map.filtered, false);
 assert.ok(fandomFullMap.site_map.paths.includes('/wiki/Sylar'), 'apcontinue page 2 included in full site_map');
 assert.equal(fandomFullMap.site_map.paths.length, 4);
+
+// 6. Explicit Google Web (&udm=14) engine resolves 302 /goto?url= links, filters SSRF targets, and fails on CAPTCHA
+const gRes = await callTool('scout', {
+  query: 'python asyncio internals',
+  engines: ['google'],
+  freshness: 'week'
+});
+assert.equal(gRes.engine, 'google');
+assert.ok(lastGoogleTabUrl.includes('udm=14') && lastGoogleTabUrl.includes('tbs=qdr:w'));
+assert.equal(gRes.results.length, 1, 'SSRF 302 target dropped, clean target resolved');
+assert.equal(gRes.results[0].url, 'https://docs.python.org/3/howto/asyncio.html');
+assert.equal(gRes.results[0].date, '2026-10-24');
+
+await assert.rejects(
+  () => callTool('scout', { query: 'captcha-sorry verification test', engines: ['google'] }),
+  /anti-bot challenge/
+);
 
 console.log('ALL_SITE_DISCOVERY_TESTS_PASSED');

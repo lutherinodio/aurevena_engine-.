@@ -12,8 +12,8 @@ import { recordEngineStat } from './telemetry.js';
 
 // All engines are keyless: public APIs (wikipedia/europepmc/hacker-news/
 // stackexchange/google-news/bing-rss) plus tab-based search (ddg,
-// brave on explicit request). No API-key machinery.
-export const KNOWN_ENGINES = ['brave', 'ddg', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
+// brave/google on explicit request). No API-key machinery.
+export const KNOWN_ENGINES = ['brave', 'ddg', 'google', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
 
 export function pushResult(list, seen, item, maxResults) {
   if (!item || typeof item.title !== 'string' || typeof item.url !== 'string') return false;
@@ -51,7 +51,7 @@ export function pushResult(list, seen, item, maxResults) {
 
 export function rrfMerge(lists, maxResults, customWeights) {
   const WEIGHTS = Object.assign({
-    brave: 1, ddg: 1, 'bing-rss': 1,
+    brave: 1, ddg: 1, google: 1, 'bing-rss': 1,
     europepmc: 0.75, wikipedia: 0.5, 'hacker-news': 0.5, stackexchange: 0.5, 'google-news': 0.5
   }, customWeights || {});
   const scores = new Map();
@@ -373,6 +373,141 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
 
 export function searchDuckDuckGoBrowser(query, maxResults, lang, _isDistilledRetry, freshness) {
   return serializeByHost('duckduckgo.com', () => _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, true, false), 0);
+}
+
+// Self-contained page-injected extractor for Google Web (&udm=14) search tabs.
+export function googleExtract(maxResults) {
+  const bodyHead = document.body ? String(document.body.innerText || '').slice(0, 700) : '';
+  const titleStr = String(document.title || '');
+  if (/\/sorry\/index/i.test(location.href) || /unusual traffic|verify you are (?:human|not a robot)|our systems have detected/i.test(titleStr + ' ' + bodyHead)) {
+    return { challenge: true, pageTitle: titleStr, results: [] };
+  }
+  const leadDateRe = /^(\d+\s+(?:second|minute|hour|day|week|month|year)s?\s+ago|[A-Z][a-z]{2,8}\s+\d{1,2},\s+\d{4}|\d{1,2}\s+[A-Z][a-z]{2,8}\s+\d{4}|\d{4}-\d{2}-\d{2})\s*[·\-–—•]?\s*/i;
+  const decodeHref = (rawHref) => {
+    try {
+      const abs = new URL(rawHref, location.href);
+      if (abs.pathname === '/url') {
+        const target = abs.searchParams.get('q') || abs.searchParams.get('url') || '';
+        return target || abs.href;
+      }
+      return abs.href;
+    } catch (e) { return rawHref || ''; }
+  };
+  const headings = document.querySelectorAll('#rso h3, #search h3').length
+    ? document.querySelectorAll('#rso h3, #search h3')
+    : document.querySelectorAll('h3');
+  const results = [];
+  const seen = new Set();
+  for (const h3 of headings) {
+    const a = h3.closest('a[href]') || h3.querySelector('a[href]');
+    if (!a) continue;
+    if (a.closest('#tads, #bottomads, [data-text-ad], [data-dtld]')) continue;
+    const rawHref = a.getAttribute('href') || '';
+    const url = decodeHref(rawHref);
+    if (!/^https?:\/\//i.test(url)) continue;
+    if (/^https?:\/\/(?:www\.|accounts\.|policies\.|support\.|maps\.|translate\.)?google\.com\/(?!goto\?)/i.test(url)) continue;
+    const title = (h3.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!title || seen.has(url)) continue;
+    seen.add(url);
+    const card = a.closest('div[data-hveid], div.MjjYud, div.g') || (a.parentElement && a.parentElement.parentElement && a.parentElement.parentElement.parentElement);
+    let snippet = '';
+    if (card) {
+      const snEl = card.querySelector('.VwiC3b, [data-sncf], .IsZvec, [style*="-webkit-line-clamp"]');
+      if (snEl) {
+        snippet = (snEl.textContent || '').replace(/\s+/g, ' ').trim();
+      } else {
+        const fullTxt = (card.textContent || '').replace(/\s+/g, ' ').trim();
+        snippet = fullTxt.replace(title, '').trim().slice(0, 320);
+      }
+    }
+    let age = '';
+    if (snippet) {
+      const m = snippet.match(leadDateRe);
+      if (m) {
+        age = m[1].trim();
+        snippet = snippet.slice(m[0].length).trim();
+      }
+    }
+    results.push({ title: title, url: url, snippet: snippet, age: age });
+    if (results.length >= maxResults) break;
+  }
+  return { challenge: false, pageTitle: titleStr, results: results };
+}
+
+async function _searchGoogleTab(query, maxResults, lang, freshness) {
+  if (typeof chrome.tabs === 'undefined' || typeof chrome.scripting === 'undefined') {
+    throw new Error('google: tabs/scripting APIs unavailable');
+  }
+  const baseLang = lang ? String(lang).toLowerCase().split(/[-_]/)[0] : '';
+  const df = freshness && DDG_DF[freshness] ? '&tbs=qdr:' + DDG_DF[freshness] : '';
+  const hl = baseLang && /^[a-z]{2,3}$/.test(baseLang) ? '&hl=' + encodeURIComponent(baseLang) : '&hl=en';
+  const num = Math.min(Math.max(Number(maxResults) || 10, 10), 20);
+  const url = 'https://www.google.com/search?q=' + encodeURIComponent(query) + '&udm=14&num=' + num + '&pws=0' + hl + df;
+  const tab = await chrome.tabs.create({ url: url, active: false });
+  let list = [];
+  let pt = 'Google Search';
+  try {
+    let info = null;
+    for (let i = 0; i < 48; i++) {
+      await sleep(250);
+      try { info = await chrome.tabs.get(tab.id); } catch (e) { info = null; break; }
+      if (info && info.status === 'complete') break;
+    }
+    await sleep(400);
+    if (!info) throw new Error('google: tab vanished before load');
+    const extractOnce = async () => {
+      const inj = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: googleExtract,
+        args: [maxResults]
+      });
+      return inj && inj[0] && inj[0].result ? inj[0].result : null;
+    };
+    let payload = await extractOnce();
+    for (let p = 0; p < 5 && payload && !payload.challenge && (!Array.isArray(payload.results) || payload.results.length === 0); p++) {
+      await sleep(400);
+      payload = await extractOnce();
+    }
+    pt = (payload && payload.pageTitle) || info.title || 'Google Search';
+    if (payload && payload.challenge) {
+      throw new Error('google: anti-bot challenge (' + pt + ') — cannot be bypassed');
+    }
+    list = payload && Array.isArray(payload.results) ? payload.results : [];
+  } finally {
+    chrome.tabs.remove(tab.id).catch(() => {});
+  }
+
+  // Google Web wraps outbound links in /goto?url=CAES... tokens; resolve 302
+  // Location headers in parallel without fetching destination page bodies.
+  const gotoTargets = list.filter(r => /^https?:\/\/(?:www\.)?google\.com\/goto\?/i.test(r.url));
+  if (gotoTargets.length > 0) {
+    await Promise.all(gotoTargets.map(async (r) => {
+      try {
+        const resp = await fetchWithTimeout(r.url, { manualRedirect: true }, RESOLVE_TIMEOUT_MS);
+        const loc = resp && resp.headers ? resp.headers.get('location') : null;
+        try { if (resp && resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (e) { /* ignore */ }
+        if (loc && isHttpUrl(loc)) {
+          assertPublicUrl(loc);
+          r.url = loc;
+        }
+      } catch (e) { /* filtered below if still unresolved /goto */ }
+    }));
+  }
+
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (/^https?:\/\/(?:www\.)?google\.com\/goto\?/i.test(item.url)) continue;
+    if (pushResult(out, seen, item, maxResults)) break;
+  }
+  if (out.length === 0) {
+    throw new Error('google: no resolvable results (page: ' + pt + ')');
+  }
+  return out;
+}
+
+export function searchGoogleBrowser(query, maxResults, lang, freshness) {
+  return serializeByHost('google.com', () => _searchGoogleTab(query, maxResults, lang, freshness), 0);
 }
 
 export async function searchHackerNews(query, maxResults) {

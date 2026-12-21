@@ -66,6 +66,7 @@ import {
   searchBrave,
   searchDuckDuckGoBrowser,
   searchEuropePmc,
+  searchGoogleBrowser,
   searchGoogleNews,
   searchHackerNews,
   searchNewsChain,
@@ -469,6 +470,7 @@ export async function executeSearch(args, validatedQuery) {
   const startedAt = Date.now();
   const poolSize = Math.min(24, Math.max(maxResults * 2, 20));
   const explicitBrave = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('brave'));
+  const explicitGoogle = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('google'));
   const siteInfo = siteFilter ? classifySiteHost(siteFilter) : null;
   const siteDiscoveryTerms = siteFilter ? stripSearchOperators(query) : '';
   const siteDiscoveryPromise = (siteFilter && (siteInfo || mapSite || !siteDiscoveryTerms))
@@ -493,6 +495,7 @@ export async function executeSearch(args, validatedQuery) {
   const rankOpts = { newsMode, freshness, contextTokens, demotedHosts: getDemotedHosts() };
   let chain = [
     ...(explicitBrave ? [{ name: 'brave', kind: 'primary', run: () => searchBrave(query, poolSize) }] : []),
+    ...(explicitGoogle ? [{ name: 'google', kind: 'browser', run: () => searchGoogleBrowser(query, poolSize, lang, freshness) }] : []),
     ...(seSiteExplicit ? [seEntry] : []),
     { name: 'ddg', kind: 'browser', run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness) },
     { name: 'europepmc', kind: 'api', run: () => searchEuropePmc(apiKwQuery, maxResults, freshness) },
