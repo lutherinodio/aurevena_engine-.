@@ -47,8 +47,11 @@ Security guarantees:
 
 ## 4. Install Extension in AntiGem
 
-- **From Plugin Repository**: add `lutherinodio/search-engine` in **Settings -> Custom AntiGem Plugins -> Repositories**, install **Aurevena Search**, and turn it **On**. Copy `extension/data/hagezi-multi.txt` into the installed plugin's `data/` directory for local HaGeZi host vetting.
-- **Manual Folder / ZIP**: run `./scripts/setup.sh` first so `extension/data/hagezi-multi.txt` is present, then package `extension/` and install via **Custom AntiGem Plugins -> Install ZIP**.
+- **From Plugin Repository (downloads `extension/` only)**:
+  1. Open **App plugins -> Repositories**, enter `lutherinodio/search-engine` in **GitHub repository**, tap **Add repository**, then tap **Install** on **Aurevena Search**.
+  2. Toggle **Aurevena Search** **On** and enable it in each agent's **MCP settings**.
+  3. Copy `extension/data/hagezi-multi.txt` from this repo into `~/extensions/<installed-folder>/data/` for offline HaGeZi host vetting.
+- **Manual ZIP**: run `./scripts/setup.sh` first so `extension/data/hagezi-multi.txt` is present, package `extension/`, install via **App plugins -> Add ZIP**, toggle **On**, and enable it in **MCP settings**.
 
 ## 5. Host-Only Owner Management (Never Exposed to MCP Agents)
 

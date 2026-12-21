@@ -27,12 +27,16 @@ Owner policy (`~/.search-engine/policy.json`), domain trust overrides (`~/.searc
 
 ## Install & Activate
 
-Because ONNX weights (`~23 MB`) and the HaGeZi domain list (`3.9 MB`) are not committed to Git:
+### A. Plugin Repository (Recommended for AntiGem)
+1. Open **App plugins -> Repositories** in AntiGem.
+2. Enter `lutherinodio/search-engine` in **GitHub repository**, tap **Add repository**, then tap **Install** on **Aurevena Search**.
+3. Toggle **Aurevena Search** **On** under **Installed**, then select it in each agent's **MCP settings**.
 
-1. **Setup Models, Blocklist & Config**: clone this repo and run `./scripts/setup.sh` + `./scripts/start-bridge.sh` (see [SETUP.md](SETUP.md)).
-2. **Install Extension in AntiGem**:
-   - **Plugin Repository**: add `lutherinodio/search-engine` in **Settings -> Custom AntiGem Plugins -> Repositories**, install **Aurevena Search**, and enable it (copy `extension/data/hagezi-multi.txt` into the installed plugin's `data/` folder if you want local HaGeZi host vetting offline).
-   - **Local Folder / ZIP**: package `extension/` *after* running `./scripts/setup.sh` so `extension/data/hagezi-multi.txt` is bundled directly.
+> **Note:** Repository installs download only `extension/` (`antigem-plugins.json`). For `se-bridge` (PDFs, YouTube transcripts, `MiniLM-L6` ONNX) and offline `hagezi-multi.txt` (`3.9 MB`), clone this repo, run `./scripts/setup.sh` + `./scripts/start-bridge.sh` (see [SETUP.md](SETUP.md)), and copy `extension/data/hagezi-multi.txt` into the installed plugin's `data/` folder.
+
+### B. Local Folder / ZIP
+1. Clone this repo and run `./scripts/setup.sh` + `./scripts/start-bridge.sh`.
+2. ZIP `extension/` (now including `data/hagezi-multi.txt`), then open **App plugins -> Add ZIP**, toggle it **On**, and enable it in the agent's **MCP settings**.
 
 ## License & Notices
 
