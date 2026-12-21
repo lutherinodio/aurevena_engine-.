@@ -80,7 +80,20 @@ export async function evaluateQueryTopic(query) {
     block: policy.block,
     models: relevantModelsForPolicy(policy.models, policy)
   }, 5000);
-  if (!res || !res.ok) return null;
+  if (!res || !res.ok) {
+    if (policy.mode === 'block') {
+      return {
+        mode: 'block',
+        top_topic: null,
+        allow_score: null,
+        block_score: null,
+        blocked: true,
+        reason: 'topic control bridge unavailable (fail-closed)',
+        scores: {}
+      };
+    }
+    return null;
+  }
   return {
     mode: policy.mode,
     top_topic: res.top_topic || null,

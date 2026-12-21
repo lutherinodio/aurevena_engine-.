@@ -200,6 +200,7 @@ export async function renderPageInTab(url, options) {
   if (typeof chrome.tabs === 'undefined' || typeof chrome.scripting === 'undefined') {
     throw new Error('tabs/scripting APIs unavailable');
   }
+  assertPublicUrl(url);
   const waitRedirectHost = options && options.waitRedirectHost ? String(options.waitRedirectHost).toLowerCase() : '';
   const pollMs = 350;
   const maxPolls = Math.max(4, Math.ceil(((options && options.maxWaitMs) || 20000) / pollMs));
@@ -211,6 +212,7 @@ export async function renderPageInTab(url, options) {
       await sleep(pollMs);
       try { info = await chrome.tabs.get(tab.id); } catch (e) { info = null; break; }
       if (!info) break;
+      if (info.url && /^https?:/i.test(info.url)) assertPublicUrl(info.url);
       const curHost = hostOf(info.url || '');
       const stillGoogle = waitRedirectHost === 'news.google.com' && /(?:^|\.)google\.com$/i.test(curHost);
       const hasRedirectTarget = !!extractGoogleRedirectTarget(info.url || '', null);
@@ -1155,10 +1157,22 @@ async function parseFetchedBody(parsed, finalRespUrl, status, contentType, body,
   const looksLikePdfPath = /\.pdf(?:$|[?#])/i.test(parsed.pathname);
   const isPdfUrl = looksLikePdfPath && !/text\/|html|json|xml/i.test(contentType);
   if ((resp.ok && (/application\/pdf/i.test(contentType) || isPdfUrl)) || (looksLikePdfPath && (resp.status === 403 || resp.status === 429))) {
-    try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (e) { /* ignore */ }
-    const pdfDoc = await extractPdfViaBridge(finalRespUrl, resp.status, parsed);
-    if (pdfDoc) return pdfDoc;
+    const cancelBody = () => {
+      try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (e) { /* ignore */ }
+    };
+    let pdfDoc = null;
+    try {
+      pdfDoc = await extractPdfViaBridge(finalRespUrl, resp.status, parsed);
+    } catch (e) {
+      cancelBody();
+      throw e;
+    }
+    if (pdfDoc) {
+      cancelBody();
+      return pdfDoc;
+    }
     if (resp.ok) {
+      cancelBody();
       throw new Error('unsupported content type: application/pdf (start ~/se-bridge/se-bridge for pypdf extraction)');
     }
   }

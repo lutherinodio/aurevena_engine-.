@@ -278,13 +278,19 @@ export function htmlToMarkdown(html, baseUrl) {
   const infoboxes = [];
   t = convertInfoboxes(t, baseUrl, infoboxes);
   t = convertTables(t, baseUrl);
+  const codeBlocks = [];
   t = t.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, code) => {
     const langM = code.match(/<code\b[^>]*class="[^"]*\blanguage-([a-zA-Z0-9_+-]+)\b[^"]*"/i);
     const langTag = langM ? langM[1].toLowerCase() : '';
-    const rawCode = decodeEntities(stripTags(code.replace(/<br\b[^>]*>/gi, '\n')))
+    const cleanedCode = code
+      .replace(/<br\b[^>]*>/gi, '\n')
+      .replace(/<\/?(?:code|pre|span|a|strong|em|b|i|u|mark|small|sub|sup|font|div)\b[^>]*>/gi, '');
+    const rawCode = decodeEntities(cleanedCode)
       .replace(/\r\n?/g, '\n')
       .replace(/^\n+|\n+$/g, '');
-    return '\n```' + langTag + '\n' + rawCode + '\n```\n';
+    const slot = codeBlocks.length;
+    codeBlocks.push('```' + langTag + '\n' + rawCode + '\n```');
+    return '\n\uE000SE_CB_' + slot + '\uE000\n';
   });
   t = t.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lvl, txt) => {
     return '\n' + '#'.repeat(Number(lvl)) + ' ' + inlineMarkdown(txt, baseUrl) + '\n';
@@ -374,8 +380,17 @@ export function htmlToMarkdown(html, baseUrl) {
   });
   t = t.replace(/<\/(?:p|div|section|article|h[1-6]|dl|dd|dt|ul|ol|table|tr|figure|figcaption|aside|main|header)>/gi, '\n');
   const decoded = decodeEntities(stripTags(t));
-  const lines = decoded.split('\n').map(l => l.replace(/[ \t]+/g, ' ').trim());
+  const lines = decoded.split('\n').map(l => {
+    const m = l.match(/^([ \t]*)(.*)$/);
+    const body = (m ? m[2] : l).replace(/[ \t]+/g, ' ').trimEnd();
+    if (!body) return '';
+    if (m && m[1] && /^(?:[-*]|\d+\.)\s/.test(body)) return m[1].slice(0, 8) + body;
+    return body;
+  });
   let out = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (codeBlocks.length > 0) {
+    out = out.replace(/\uE000SE_CB_(\d+)\uE000/g, (_, idx) => codeBlocks[Number(idx)] || '');
+  }
   if (infoboxes.length > 0) {
     out = (out ? out + '\n\n' : '') + '## Infobox\n\n' + infoboxes.join('\n\n');
   }

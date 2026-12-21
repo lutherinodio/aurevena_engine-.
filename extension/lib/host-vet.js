@@ -81,11 +81,18 @@ export async function vetHostsLocal(hosts) {
   const malicious = {};
   for (const h of hosts) {
     if (typeof h !== 'string' || !h) continue;
-    let bare = h.toLowerCase().trim();
+    let bare = h.toLowerCase().trim().replace(/\.+$/, '');
     if (bare.startsWith('www.')) bare = bare.slice(4);
     if (!bare) continue;
-    if (set.has(bare)) {
-      malicious[h] = 'hagezi-multi';
+    let probe = bare;
+    while (probe) {
+      if (set.has(probe)) {
+        malicious[h] = 'hagezi-multi';
+        break;
+      }
+      const dot = probe.indexOf('.');
+      if (dot < 0) break;
+      probe = probe.slice(dot + 1);
     }
   }
   return malicious;

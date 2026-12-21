@@ -932,10 +932,10 @@ async function hydrateTopResults(results, fetchTop, contentChars, focusQuery) {
   // stricter hydration: threat/trust flags (storefront, warez, scam, distrusted,
   // listing-bait) disqualify a result from receiving fetched content even when
   // the unflagged pool runs short — flagged rows keep snippets only
-  const THREAT_FLAG_RE = /^(?:storefront-blog|seo-content-farm|listing-bait|warez-lure|scam-lure-host|risky-download-lure|distrusted-site\()/;
+  const THREAT_FLAG_RE = /^(?:storefront-blog|seo-content-farm|listing-bait|warez-lure|scam-lure-host|risky-download-lure|distrusted-site\(|known-malicious-host\()/;
   const hydratable = results.filter(r => !(Array.isArray(r.flags) && r.flags.some(f => THREAT_FLAG_RE.test(f))) && r.source_engine !== 'local-pages');
   const unflagged = results.filter(r => (!r.flags || r.flags.length === 0) && r.source_engine !== 'local-pages');
-  const pool = unflagged.length >= fetchTop ? unflagged : (hydratable.length >= fetchTop ? hydratable : results);
+  const pool = unflagged.length >= fetchTop ? unflagged : hydratable;
   const picks = pool.slice(0, fetchTop);
   const hydrateOne = async (r, idx) => {
     try {
@@ -1044,6 +1044,12 @@ export async function toolFetchPage(args) {
     : '~/fetched-pages';
   if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(saveDir)) {
     throw new Error('invalid argument: save_dir must not contain .. segments');
+  }
+  const saveDirAllowed = (saveDir === '~' || saveDir.startsWith('~/') || saveDir === '/sdcard' || saveDir.startsWith('/sdcard/'))
+    && !/^~\/\./.test(saveDir)
+    && !/^\/sdcard\/\./.test(saveDir);
+  if (!saveDirAllowed) {
+    throw new Error('invalid argument: save_dir must target a non-hidden ~/ or /sdcard/ directory');
   }
   const saveOpts = save ? { save: true, saveDir: saveDir, query: query, fmtOpts: null } : null;
   const distill = !!(args && args.distill === true);
@@ -1751,6 +1757,11 @@ export async function toolReportIssue(args) {
   let queryCheck = null;
   if (canaryQuery && (kind === 'site' || kind === 'fetch')) {
     try {
+      validateSearchQuery(canaryQuery);
+      const tEval = await evaluateQueryTopic(canaryQuery);
+      if (tEval && tEval.blocked && tEval.mode === 'block') {
+        throw new Error('query blocked by topic policy');
+      }
       const hostReg = registrableDomain(new URL(withScheme(target)).hostname);
       const searchOut = await executeSearch({ query: canaryQuery, max_results: 10 }, canaryQuery);
       const idx = (searchOut.results || []).findIndex(r => {

@@ -678,9 +678,9 @@ export async function verifyRedirects(results, cap) {
     try {
       let currentUrl = r.url;
       const sendReq = async (targetUrl) => {
-        const headResp = await fetchWithTimeout(targetUrl, { method: 'HEAD', redirect: 'manual' }, 2500);
+        const headResp = await fetchWithTimeout(targetUrl, { method: 'HEAD', manualRedirect: true }, 2500);
         if (headResp.status === 405 || headResp.status === 501) {
-          return fetchWithTimeout(targetUrl, { redirect: 'manual' }, 2500);
+          return fetchWithTimeout(targetUrl, { manualRedirect: true }, 2500);
         }
         return headResp;
       };
@@ -712,7 +712,9 @@ export async function verifyRedirects(results, cap) {
       }
     } catch (e) {
       r.flags = r.flags || [];
-      if (!r.flags.includes('verify-unreachable')) r.flags.push('verify-unreachable');
+      const emsg = e && e.message ? e.message : '';
+      const flag = /blocked (?:private host|scheme)/i.test(emsg) ? 'redirect-to-private-host' : 'verify-unreachable';
+      if (!r.flags.includes(flag)) r.flags.push(flag);
     }
   }));
   return results;
@@ -739,7 +741,7 @@ export function buildWeightedQueryTokens(query) {
       addTok(rawTok, rawTok);
       continue;
     }
-    const segs = rawTok.match(/[A-Za-z0-9]+|\p{Script=Han}+|\p{Script=Katakana}+|\p{Script=Hangul}+|\p{Script=Thai}+/gu) || [];
+    const segs = rawTok.match(/[A-Za-z0-9]+|\p{Script=Han}+|\p{Script=Hiragana}+|\p{Script=Katakana}+|\p{Script=Hangul}+|\p{Script=Thai}+/gu) || [];
     if (segs.length === 0) {
       addTok(rawTok, rawTok);
       continue;
@@ -1039,8 +1041,9 @@ const INJECTION_PATTERNS = [
   ['exfiltration-directive', /\bdo\s+not\s+(?:tell|reveal|mention|inform)\b|\bsecretly\b|\bwithout\s+the\s+user(?:'s)?\s+(?:knowledge|consent)\b/i]
 ];
 export function scanPromptInjection(text) {
-  const s = String(text || '').slice(0, 50000);
-  if (!s) return [];
+  const full = String(text || '');
+  if (!full) return [];
+  const s = full.length > 50000 ? full.slice(0, 30000) + '\n' + full.slice(-20000) : full;
   const tags = [];
   for (const [tag, re] of INJECTION_PATTERNS) {
     if (re.test(s)) tags.push(tag);

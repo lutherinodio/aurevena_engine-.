@@ -120,6 +120,10 @@ def _clean_sentence(s):
     return s
 
 
+def _min_sent_len(s):
+    return 10 if CJK_CHAR_RE.search(s) else 25
+
+
 def split_sentences(text):
     # Filter Markdown headings, TOC link bullets, table rules, and citation rows
     # before sentence splitting so MiniLM embeds prose rather than URLs/footnotes.
@@ -136,16 +140,16 @@ def split_sentences(text):
         ):
             continue
         cleaned = _clean_sentence(line)
-        if len(cleaned) >= 25:
+        if len(cleaned) >= _min_sent_len(cleaned):
             kept_lines.append(cleaned)
     prose = "\n".join(kept_lines)
-    parts = re.split(r"(?<=[.!?。！？])\s+|\n+", prose)
-    sentences = [p.strip() for p in parts if p and len(p.strip()) >= 25]
+    parts = re.split(r"(?<=[.!?])\s+|(?<=[。！？])\s*|\n+", prose)
+    sentences = [p.strip() for p in parts if p and len(p.strip()) >= _min_sent_len(p.strip())]
     if not sentences:
         # Fallback if a page is entirely structured links/lines without prose
-        parts = re.split(r"(?<=[.!?。！？])\s+|\n+", text)
+        parts = re.split(r"(?<=[.!?])\s+|(?<=[。！？])\s*|\n+", text)
         sentences = [_clean_sentence(p) for p in parts]
-        sentences = [s for s in sentences if len(s) >= 25]
+        sentences = [s for s in sentences if len(s) >= _min_sent_len(s)]
     if len(sentences) > MAX_DISTILL_SENTENCES:
         idx = np.linspace(0, len(sentences) - 1, MAX_DISTILL_SENTENCES, dtype=int)
         sentences = [sentences[i] for i in idx]
@@ -380,7 +384,7 @@ def topic_score(query, allow=None, block=None, models=None, candidates=None):
 
     blocked = False
     reason = ""
-    if block_list and (best_block_cos >= 0.30 or best_block_p >= 0.65) and (not allow_list or best_block_cos > best_allow_cos + 0.05):
+    if block_list and (best_block_cos >= 0.30 or best_block_p >= 0.65):
         blocked = True
         reason = "matches blocked topic '%s' (score=%.2f)" % (best_block_topic, best_block_cos)
     elif allow and (best_allow_cos < 0.22 and best_allow_p < 0.55):
@@ -392,16 +396,15 @@ def topic_score(query, allow=None, block=None, models=None, candidates=None):
         c_vecs = embed([str(c)[:500] for c in candidates[:MAX_CANDIDATES]], is_query=False)
         cand_flags = []
         for cv in c_vecs:
-            ca = max((_score_topic_label(cv, t, models)[0] for t in allow_list), default=0.0)
-            cb_t, cb = None, -1.0
+            ca_cos = max((_score_topic_label(cv, t, models)[0] for t in allow_list), default=0.0)
+            cb_t, cb_cos, cb_p = None, -1.0, 0.0
             for t in block_list:
                 s, p = _score_topic_label(cv, t, models)
-                eff = max(s, p or 0.0)
-                if eff > cb:
-                    cb_t, cb = t, eff
-            if block_list and cb >= 0.32 and cb > ca + 0.05:
+                if max(s, p or 0.0) > max(cb_cos, cb_p):
+                    cb_t, cb_cos, cb_p = t, s, (p or 0.0)
+            if block_list and (cb_cos >= 0.32 or cb_p >= 0.65):
                 cand_flags.append(cb_t)
-            elif allow and ca < 0.16:
+            elif allow and ca_cos < 0.16:
                 cand_flags.append("off-topic")
             else:
                 cand_flags.append(None)

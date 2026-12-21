@@ -20,6 +20,11 @@ function cleanSentence(s) {
   return out;
 }
 
+const CJK_SENT_RE = /[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+function meetsSentenceLen(s) {
+  return s.length >= (CJK_SENT_RE.test(s) ? 10 : 25);
+}
+
 function splitSentences(text) {
   const kept = [];
   for (const raw of String(text || '').split(/\r?\n/)) {
@@ -32,16 +37,16 @@ function splitSentences(text) {
       || TOC_LINK_LINE_RE.test(line)
     ) continue;
     const cleaned = cleanSentence(line);
-    if (cleaned.length >= 25) kept.push(cleaned);
+    if (meetsSentenceLen(cleaned)) kept.push(cleaned);
   }
   const prose = kept.join('\n');
-  let parts = prose.split(/(?<=[.!?。！？])\s+|\n+/);
-  let sentences = parts.map(p => p.trim()).filter(p => p.length >= 25);
+  let parts = prose.split(/(?<=[.!?])\s+|(?<=[。！？])\s*|\n+/);
+  let sentences = parts.map(p => p.trim()).filter(meetsSentenceLen);
   if (sentences.length === 0) {
     sentences = String(text || '')
-      .split(/(?<=[.!?。！？])\s+|\n+/)
+      .split(/(?<=[.!?])\s+|(?<=[。！？])\s*|\n+/)
       .map(cleanSentence)
-      .filter(s => s.length >= 25);
+      .filter(meetsSentenceLen);
   }
   if (sentences.length > MAX_SENTENCES) {
     const sampled = [];
@@ -56,9 +61,9 @@ function splitSentences(text) {
 
 function tokenizeMixed(text) {
   const tokens = [];
-  const raw = String(text || '').toLowerCase().match(/[a-z0-9]{2,}|[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]+/g) || [];
+  const raw = String(text || '').toLowerCase().match(/[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Arabic}\p{N}]{2,}|[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u0E00-\u0E7F]+/gu) || [];
   for (const tok of raw) {
-    if (/^[a-z0-9]+$/.test(tok)) {
+    if (/^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Arabic}\p{N}]+$/u.test(tok)) {
       tokens.push(tok);
       continue;
     }

@@ -42,7 +42,7 @@ function ipv4FromMappedHex(hiHex, loHex) {
 }
 
 export function isPrivateHost(hostname) {
-  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
   if (h.includes(':')) {
     if (h === '::1' || h === '::' || /^0*:0*:0*:0*:0*:0*:0*:[01]$/.test(h)) return true;
@@ -135,7 +135,8 @@ export async function bridgeRequest(path, payload, timeoutMs, opts) {
     const resp = await fetchWithTimeout(cfg.url + path, {
       method: isPost ? 'POST' : 'GET',
       headers: headers,
-      body: isPost ? JSON.stringify(payload) : undefined
+      body: isPost ? JSON.stringify(payload) : undefined,
+      _allowPrivate: true
     }, timeoutMs || 15000);
     bridgeDownUntil = 0;
     const text = await resp.text();
@@ -184,6 +185,10 @@ const NATIVE_UA_HOST_RE = /(^|\.)(wikipedia|wiktionary|wikiquote|wikibooks|wikin
 
 export async function fetchWithTimeout(url, options, timeoutMs) {
   const opts = Object.assign({}, options || {});
+  const allowPrivate = !!opts._allowPrivate;
+  const manualRedirect = !!opts.manualRedirect;
+  delete opts._allowPrivate;
+  delete opts.manualRedirect;
   let spoofed = { 'user-agent': UA, 'accept-language': 'en-US,en;q=0.9' };
   try {
     if (NATIVE_UA_HOST_RE.test(new URL(url).hostname.toLowerCase())) spoofed = {};
@@ -192,11 +197,12 @@ export async function fetchWithTimeout(url, options, timeoutMs) {
   if (typeof AbortController === 'undefined') throw new Error('fetchWithTimeout requires AbortController (silently skipping timeouts is worse than failing)');
   // SSRF: redirects are followed hop-by-hop with every destination re-validated
   // — a public page must not be able to 302 a fetch at the bridge or loopback.
-  // Caller-visible behavior is unchanged (final response only).
+  // Callers needing raw 3xx hops (verifyRedirects) pass manualRedirect: true.
   opts.redirect = 'manual';
   const deadline = Date.now() + (timeoutMs || FETCH_TIMEOUT_MS);
   let current = String(url);
   for (let hop = 0; hop < 5; hop++) {
+    if (!allowPrivate) assertPublicUrl(current);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(1, deadline - Date.now()));
     opts.signal = controller.signal;
@@ -206,12 +212,21 @@ export async function fetchWithTimeout(url, options, timeoutMs) {
     } finally {
       clearTimeout(timer);
     }
+    if (manualRedirect) return resp;
     const loc = resp && resp.headers ? resp.headers.get('location') : null;
     if (resp && resp.status >= 301 && resp.status <= 308 && loc) {
       try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (e) { /* ignore */ }
       let next;
       try { next = new URL(loc, current); } catch (e) { return resp; }
       assertPublicUrl(next.href);
+      // Drop sensitive headers across origin changes.
+      try {
+        if (next.origin !== new URL(current).origin && opts.headers) {
+          for (const hKey of Object.keys(opts.headers)) {
+            if (/^(?:authorization|cookie|x-api-key)$/i.test(hKey)) delete opts.headers[hKey];
+          }
+        }
+      } catch (e) { /* ignore */ }
       if (resp.status === 301 || resp.status === 302 || resp.status === 303) {
         opts.method = 'GET';
         delete opts.body;

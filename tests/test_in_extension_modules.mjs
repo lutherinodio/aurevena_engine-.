@@ -23,18 +23,34 @@ globalThis.fetch = async url => {
 const { vetHostsLocal, getHostVetCount } = await import(pathToFileURL(path.join(extDir, 'lib/host-vet.js')).href);
 const { trainClassifierLocal } = await import(pathToFileURL(path.join(extDir, 'lib/clf-train.js')).href);
 const { distillFallback } = await import(pathToFileURL(path.join(extDir, 'lib/distill.js')).href);
+const { isPrivateHost } = await import(pathToFileURL(path.join(extDir, 'lib/net.js')).href);
+const { buildWeightedQueryTokens } = await import(pathToFileURL(path.join(extDir, 'lib/query-guard.js')).href);
+const { htmlToMarkdown } = await import(pathToFileURL(path.join(extDir, 'lib/html.js')).href);
 
-// 1. vetHostsLocal loads real 3.9 MB HaGeZi file and catches known domains
+// 1. vetHostsLocal loads real 3.9 MB HaGeZi file and catches domains, subdomains, and trailing dots
 const hageziPath = path.join(extDir, 'data/hagezi-multi.txt');
 const firstHost = fs.existsSync(hageziPath)
   ? fs.readFileSync(hageziPath, 'utf8').split('\n').map(s => s.trim()).find(s => s && !s.startsWith('#'))
   : 'bad-fixture.example';
 assert.ok(firstHost, 'found sample HaGeZi domain');
-const vetRes = await vetHostsLocal([firstHost, 'www.' + firstHost, 'en.wikipedia.org']);
+const vetRes = await vetHostsLocal([firstHost, 'www.' + firstHost, 'sub.' + firstHost, firstHost + '.', 'en.wikipedia.org']);
 assert.ok(getHostVetCount() >= 2, 'loaded HaGeZi host set');
 assert.equal(vetRes[firstHost], 'hagezi-multi');
 assert.equal(vetRes['www.' + firstHost], 'hagezi-multi');
+assert.equal(vetRes['sub.' + firstHost], 'hagezi-multi');
+assert.equal(vetRes[firstHost + '.'], 'hagezi-multi');
 assert.equal(vetRes['en.wikipedia.org'], undefined);
+
+// 1b. SSRF trailing dot, Hiragana tokenization, and <pre> generic preservation
+assert.equal(isPrivateHost('localhost.'), true);
+assert.equal(isPrivateHost('127.0.0.1.'), true);
+const hiToks = buildWeightedQueryTokens('とうきょう めとろ 路線');
+assert.ok(hiToks.weighted.some(t => t.low.includes('とう')), 'Hiragana tokens preserved');
+const preMd = htmlToMarkdown('<pre><code class="language-rust">fn main() { let v: Vec<String> = Vec::new(); }</code></pre>', 'https://example.org');
+assert.ok(preMd.includes('Vec<String>'), 'preformatted generics must not be stripped as HTML tags');
+const jaUnspaced = '1927年に日本初の地下鉄が開業した。焼き菓子レシピは関係ない。2004年に東京メトロが発足し9路線を運営する。';
+const jaDistilled = distillFallback('地下鉄 開業 東京メトロ 路線', jaUnspaced, 250);
+assert.ok(jaDistilled.includes('東京メトロ'), 'unspaced Japanese sentences split cleanly');
 
 // 2. trainClassifierLocal (LogReg + Dense Autoencoder parity)
 const rows = [];

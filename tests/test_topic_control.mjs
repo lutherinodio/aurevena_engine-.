@@ -172,4 +172,20 @@ const rep2 = await callTool('dispatch', { kind: 'other', target: 'offline-fallba
 assert.equal(rep2.issue_submitted, false);
 assert.ok(rep2.issue_url.startsWith('https://github.com/lutherinodio/search-engine/issues/new?'));
 
+// 5. save_dir allowlist blocks hidden/arbitrary directories outside ~/ and /sdcard/
+await assert.rejects(
+  () => callTool('read', { url: 'https://example.org', save: true, save_dir: '~/.search-engine' }),
+  /save_dir/
+);
+await assert.rejects(
+  () => callTool('read', { url: 'https://example.org', save: true, save_dir: '/etc/cron.d' }),
+  /save_dir/
+);
+
+// 6. site:<private-ip> rejected by SSRF guard
+await assert.rejects(
+  () => callTool('scout', { query: 'rust ownership site:127.0.0.1' }),
+  /blocked|private|invalid/i
+);
+
 console.log('ALL_TOPIC_CONTROL_TESTS_PASSED');

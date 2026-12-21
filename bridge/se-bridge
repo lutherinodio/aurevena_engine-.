@@ -4,6 +4,7 @@
 # with zero proot/Ubuntu dependency; binds 127.0.0.1 only using the token in
 # ~/.search-engine/bridge.json.
 import argparse
+import hmac
 import io
 import ipaddress
 import json
@@ -17,13 +18,14 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PORT = 8771
+PORT = int(os.environ.get("SE_BRIDGE_PORT", "8771") or "8771")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_DIR = os.path.expanduser("~/.search-engine")
 BRIDGE_JSON = os.path.join(CONFIG_DIR, "bridge.json")
@@ -51,6 +53,7 @@ RERANK_SCRIPT = os.path.join(BASE_DIR, "rerank_server.py")
 _rerank_proc = None
 _rerank_lock = threading.Lock()
 _rerank_req_id = 0
+_rerank_buf = bytearray()
 
 
 def load_bridge_cfg():
@@ -150,16 +153,17 @@ def submit_github_issue(data):
 
 
 def ensure_rerank():
-    global _rerank_proc
+    global _rerank_proc, _rerank_buf
     if not (os.path.exists(RERANK_MODEL) and os.path.exists(RERANK_TOKENIZER) and os.path.exists(RERANK_SCRIPT)):
         return False
     if _rerank_proc is not None and _rerank_proc.poll() is None:
         return True
     try:
+        _rerank_buf.clear()
         _rerank_proc = subprocess.Popen(
             [sys.executable, "-u", RERANK_SCRIPT],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True,
+            stderr=subprocess.DEVNULL, bufsize=0,
         )
         return True
     except OSError as e:
@@ -168,7 +172,8 @@ def ensure_rerank():
 
 
 def _shutdown_rerank():
-    global _rerank_proc
+    global _rerank_proc, _rerank_buf
+    _rerank_buf.clear()
     proc = _rerank_proc
     _rerank_proc = None
     if proc is not None and proc.poll() is None:
@@ -183,7 +188,7 @@ def _shutdown_rerank():
 
 
 def rerank_task(payload):
-    global _rerank_req_id, _rerank_proc
+    global _rerank_req_id, _rerank_proc, _rerank_buf
     with _rerank_lock:
         for attempt in range(2):
             if not ensure_rerank() or _rerank_proc is None:
@@ -192,7 +197,7 @@ def rerank_task(payload):
             req_id = _rerank_req_id
             payload["id"] = req_id
             try:
-                _rerank_proc.stdin.write(json.dumps(payload) + "\n")
+                _rerank_proc.stdin.write((json.dumps(payload) + "\n").encode("utf-8"))
                 _rerank_proc.stdin.flush()
             except (OSError, ValueError):
                 _shutdown_rerank()
@@ -200,15 +205,22 @@ def rerank_task(payload):
                     continue
                 return None
             deadline = time.time() + 22
+            out_fd = _rerank_proc.stdout.fileno()
             while time.time() < deadline:
-                remaining = max(0.05, deadline - time.time())
-                ready, _, _ = select.select([_rerank_proc.stdout], [], [], remaining)
-                if not ready:
-                    break
-                line = _rerank_proc.stdout.readline()
-                if not line:
-                    _shutdown_rerank()
-                    break
+                nl = _rerank_buf.find(b"\n")
+                if nl < 0:
+                    remaining = max(0.05, deadline - time.time())
+                    ready, _, _ = select.select([out_fd], [], [], remaining)
+                    if not ready:
+                        break
+                    chunk = os.read(out_fd, 65536)
+                    if not chunk:
+                        _shutdown_rerank()
+                        break
+                    _rerank_buf.extend(chunk)
+                    continue
+                line = bytes(_rerank_buf[:nl]).decode("utf-8", "replace")
+                del _rerank_buf[:nl + 1]
                 try:
                     resp = json.loads(line)
                 except ValueError:
@@ -228,6 +240,17 @@ def rerank_scores(query, texts):
     return resp.get("scores")
 
 
+def _ip_is_public(ip):
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        elif ip.sixtofour and not ip.sixtofour.is_global:
+            return False
+        elif ip.teredo and (not ip.teredo[0].is_global or not ip.teredo[1].is_global):
+            return False
+    return bool(ip.is_global and not ip.is_multicast and not ip.is_private and not ip.is_loopback and not ip.is_link_local)
+
+
 def is_public_http_url(url):
     try:
         u = urllib.parse.urlparse(url)
@@ -236,7 +259,7 @@ def is_public_http_url(url):
     if u.scheme not in ("http", "https") or not u.hostname:
         return False
     try:
-        infos = socket.getaddrinfo(u.hostname, None)
+        infos = socket.getaddrinfo(u.hostname.rstrip("."), None)
     except OSError:
         return False
     if not infos:
@@ -246,21 +269,76 @@ def is_public_http_url(url):
             ip = ipaddress.ip_address(info[4][0])
         except ValueError:
             return False
-        if not ip.is_global:
+        if not _ip_is_public(ip):
             return False
     return True
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
+def ssrf_safe_fetch(url, timeout=25, max_bytes=MAX_PDF_BYTES, headers=None):
+    current = str(url or "")
+    req_headers = {"User-Agent": UA}
+    if headers:
+        req_headers.update(headers)
+    for _ in range(5):
+        if not is_public_http_url(current):
+            raise ValueError("non-public URL rejected")
+        req = urllib.request.Request(current, headers=dict(req_headers))
+        try:
+            with _OPENER.open(req, timeout=timeout) as resp:
+                data = resp.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    raise ValueError("response exceeds %d byte cap" % max_bytes)
+                return current, resp.status, dict(resp.headers.items()), data
+        except urllib.error.HTTPError as e:
+            if e.code in (301, 302, 303, 307, 308):
+                loc = e.headers.get("Location") if e.headers else None
+                if loc:
+                    next_url = urllib.parse.urljoin(current, loc)
+                    if urllib.parse.urlparse(next_url).netloc != urllib.parse.urlparse(current).netloc:
+                        for h_key in list(req_headers):
+                            if h_key.lower() in ("authorization", "cookie"):
+                                del req_headers[h_key]
+                    current = next_url
+                    continue
+            data = e.read(max_bytes + 1)
+            return current, e.code, dict(e.headers.items()) if e.headers else {}, data[:max_bytes]
+    raise ValueError("too many redirects")
+
+
+def fetch_http_text(url, timeout=15):
+    final_url, status, hdrs, data = ssrf_safe_fetch(url, timeout=timeout, max_bytes=4 * 1024 * 1024)
+    ct = ""
+    hdr_low = {}
+    for k, v in hdrs.items():
+        kl = k.lower()
+        hdr_low[kl] = v
+        if kl == "content-type":
+            ct = v
+    charset = "utf-8"
+    cm = re.search(r"charset=([A-Za-z0-9_.:-]+)", ct, flags=re.I)
+    if cm:
+        charset = cm.group(1)
+    try:
+        body = data.decode(charset, errors="replace")
+    except LookupError:
+        body = data.decode("utf-8", errors="replace")
+    return {"ok": True, "url": final_url, "status": status, "content_type": ct, "headers": hdr_low, "body": body}
 
 
 def fetch_pdf_text(url):
     if PdfReader is None:
         raise RuntimeError("pypdf not installed")
-    if not is_public_http_url(url):
-        raise ValueError("non-public URL rejected")
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        data = resp.read(MAX_PDF_BYTES + 1)
-    if len(data) > MAX_PDF_BYTES:
-        raise ValueError("PDF exceeds %d byte cap" % MAX_PDF_BYTES)
+    final_url, status, _, data = ssrf_safe_fetch(url, timeout=25, max_bytes=MAX_PDF_BYTES)
+    if status < 200 or status >= 300:
+        raise ValueError("PDF HTTP %d" % status)
     reader = PdfReader(io.BytesIO(data))
     if reader.is_encrypted:
         try:
@@ -282,7 +360,7 @@ def fetch_pdf_text(url):
         "author": (str(meta.author).strip() if meta.author else None),
         "pages": len(pages_text),
         "pages_extracted": len(pages_text),
-        "url": url,
+        "url": final_url,
     }
 
 
@@ -356,9 +434,12 @@ def vtt_to_text(body):
 def youtube_transcript(video_id, lang):
     if YoutubeDL is None:
         raise RuntimeError("yt-dlp not installed")
+    vid = str(video_id or "").strip()
+    if not re.match(r"^[A-Za-z0-9_-]{11}$", vid):
+        raise ValueError("invalid video_id")
     opts = {"quiet": True, "skip_download": True, "no_warnings": True}
     with YoutubeDL(opts) as ydl:
-        info = ydl.extract_info("https://www.youtube.com/watch?v=" + video_id, download=False)
+        info = ydl.extract_info("https://www.youtube.com/watch?v=" + vid, download=False)
     subs = info.get("subtitles") or {}
     autos = info.get("automatic_captions") or {}
     track = None
@@ -387,13 +468,13 @@ def youtube_transcript(video_id, lang):
 
 
 def current_capabilities():
-    caps = ["html_extract"]
+    caps = ["html_extract", "tls_fetch"]
     if PdfReader is not None:
         caps.append("pdf")
     if YoutubeDL is not None:
         caps.append("youtube_transcript")
     if os.path.exists(RERANK_MODEL) and os.path.exists(RERANK_TOKENIZER) and os.path.exists(RERANK_SCRIPT):
-        caps.extend(["rerank", "query_guard", "topic_control"])
+        caps.extend(["rerank", "embed", "query_guard", "topic_control"])
     if shutil.which("gh"):
         caps.append("issue_report")
     return caps
@@ -402,12 +483,16 @@ def current_capabilities():
 class Handler(BaseHTTPRequestHandler):
     server_version = "se-bridge/2.0-native"
 
+    def setup(self):
+        super().setup()
+        self.request.settimeout(30)
+
     def log_message(self, fmt, *args):
         print("%s %s" % (self.address_string(), fmt % args), file=sys.stderr, flush=True)
 
     def _authed(self):
         header = self.headers.get("Authorization", "")
-        return TOKEN and header == "Bearer " + TOKEN
+        return bool(TOKEN) and hmac.compare_digest(header, "Bearer " + TOKEN)
 
     def _send(self, code, payload):
         body = json.dumps(payload).encode("utf-8")
@@ -418,7 +503,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _read_json(self):
-        length = int(self.headers.get("Content-Length") or "0")
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return None
         if length <= 0 or length > 4 * 1024 * 1024:
             return None
         try:
@@ -442,7 +530,24 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         data = self._read_json() or {}
         try:
-            if path == "/extract/pdf":
+            if path == "/fetch":
+                timeout = max(3, min(int(data.get("timeout", 15)), 25))
+                self._send(200, fetch_http_text(data.get("url", ""), timeout=timeout))
+            elif path == "/rerank":
+                q = str(data.get("query", ""))[:500]
+                cands = [str(c)[:800] for c in (data.get("candidates") or [])[:32]]
+                resp = rerank_task({"query": q, "candidates": cands})
+                if resp is None or "error" in resp or "scores" not in resp:
+                    raise RuntimeError((resp and resp.get("error")) or "rerank helper unavailable")
+                self._send(200, {"ok": True, "scores": resp["scores"]})
+            elif path == "/embed":
+                texts = [str(t)[:1500] for t in (data.get("texts") or [])[:32]]
+                kind = "query" if data.get("kind") == "query" else "document"
+                resp = rerank_task({"task": "embed_texts", "texts": texts, "kind": kind})
+                if resp is None or "error" in resp or "vectors" not in resp:
+                    raise RuntimeError((resp and resp.get("error")) or "embed helper unavailable")
+                self._send(200, {"ok": True, "vectors": resp["vectors"]})
+            elif path == "/extract/pdf":
                 self._send(200, fetch_pdf_text(data.get("url", "")))
             elif path == "/extract/html":
                 self._send(200, extract_html(data.get("html", "")))
@@ -508,7 +613,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def _write_json(path_str, obj):
     os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
-    with open(path_str, "w", encoding="utf-8") as f:
+    fd = os.open(path_str, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(obj, f, indent=2)
 
 

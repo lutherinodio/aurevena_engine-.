@@ -774,7 +774,9 @@ async function fetchSiteIndex(siteInfo) {
       const norm = normalizeSitemapEntry(item.loc, item.lastmod, siteInfo.origin);
       if (!norm || seenPath.has(norm.path)) continue;
       seenPath.add(norm.path);
-      if (entries.length === 0 && norm.origin) entryOrigin = norm.origin;
+      if (entries.length === 0 && norm.origin && norm.origin === siteInfo.origin) {
+        try { assertPublicUrl(norm.origin); entryOrigin = norm.origin; } catch (e) { /* keep verified siteInfo.origin */ }
+      }
       entries.push({ path: norm.path, label: norm.label, lastmod: norm.lastmod, utility: norm.utility });
       if (entries.length >= 3000) { hasMore = true; break; }
     }
@@ -789,8 +791,9 @@ export async function discoverSitePages(siteFilter, queryTerms, opts) {
   const maxResults = (opts && opts.maxResults) || 10;
   const mapLimit = (opts && opts.mapLimit) || 200;
   const allowGenericSitemap = !!(opts && opts.allowGenericSitemap);
-  const host = String(siteFilter || '').toLowerCase().replace(/^www\./, '');
+  const host = String(siteFilter || '').toLowerCase().replace(/^www\./, '').replace(/\.+$/, '');
   if (!host) return null;
+  try { assertPublicUrl('https://' + host); } catch (e) { return null; }
   const siteInfo = classifySiteHost(host) || (allowGenericSitemap ? { host, kind: 'sitemap', origin: 'https://' + host } : null);
   if (!siteInfo) return null;
 
@@ -813,7 +816,6 @@ export async function discoverSitePages(siteFilter, queryTerms, opts) {
           title: String(h.title || ''),
           url: siteInfo.origin + '/wiki/' + encodeURIComponent(String(h.title || '').replace(/ /g, '_')),
           snippet: cleanText(h.snippet || ''),
-          age: typeof h.timestamp === 'string' ? h.timestamp : '',
           source_engine: 'wiki-api'
         })).filter(r => r.title);
       } catch (e) { return []; }
@@ -856,7 +858,6 @@ export async function discoverSitePages(siteFilter, queryTerms, opts) {
       title: x.e.label,
       url: origin + x.e.path,
       snippet: x.e.lastmod ? ('[site index · updated ' + x.e.lastmod + '] ' + x.e.path) : ('[site index] ' + x.e.path),
-      age: x.e.lastmod || '',
       source_engine: siteInfo.kind === 'mediawiki-api' ? 'wiki-api' : 'sitemap'
     }));
   }
