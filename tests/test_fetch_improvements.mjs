@@ -178,4 +178,20 @@ await assert.rejects(
   /anti-bot\/CAPTCHA gate/
 );
 
+// 5. format: "readable" returns clean human-readable MCP text content for single URL and batch urls[]
+const readableSingle = await callTool('read', { url: 'https://gated.example.com/article', format: 'readable' });
+assert.ok(Array.isArray(readableSingle.content) && readableSingle.content[0].type === 'text', 'readable returns MCP text content');
+assert.ok(readableSingle.content[0].text.includes('# TLS Gated Article'), 'readable includes H1 title');
+assert.ok(readableSingle.content[0].text.includes('Source: bridge-tls') && readableSingle.content[0].text.includes('untrusted web data'), 'readable includes metadata line');
+assert.ok(readableSingle.content[0].text.includes('TLS fingerprint impersonation'), 'readable includes extracted body');
+
+const readableBatch = await callTool('read', {
+  urls: ['https://gated.example.com/article', 'https://captcha.example.com/blocked'],
+  format: 'readable',
+  max_chars: 120
+});
+assert.ok(Array.isArray(readableBatch.content) && readableBatch.content[0].type === 'text', 'readable batch returns MCP text content');
+assert.ok(readableBatch.content[0].text.includes('Batch read: 1/2 succeeded, 1 failed'), 'readable batch summarizes counts');
+assert.ok(readableBatch.content[0].text.includes('# Error: https://captcha.example.com/blocked'), 'readable batch formats errors cleanly');
+
 console.log('ALL_FETCH_IMPROVEMENT_TESTS_PASSED');

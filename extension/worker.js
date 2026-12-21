@@ -75,6 +75,8 @@ import {
   fetchPageDocument,
   fetchXStatus,
   formatFetchOutput,
+  formatReadableBatch,
+  formatReadableOutput,
   looksUnreadable,
   renderPageInTab,
   xStatusTarget
@@ -1034,7 +1036,8 @@ export async function toolFetchPage(args) {
   const query = args && typeof args.query === 'string' ? args.query.trim().slice(0, 200) : '';
   const includeLinks = !!(args && args.include_links === true);
   const rawFormat = args ? args.format : undefined;
-  const format = rawFormat === 'text' || rawFormat === 'markdown' ? rawFormat : 'auto';
+  const readableMode = rawFormat === 'readable';
+  const format = rawFormat === 'text' ? 'text' : (rawFormat === 'markdown' || readableMode ? 'markdown' : 'auto');
   const save = !!(args && args.save === true);
   if (args && args.save_dir !== undefined && args.save_dir !== null && typeof args.save_dir !== 'string') {
     throw new Error('invalid argument: save_dir must be a string');
@@ -1076,16 +1079,24 @@ export async function toolFetchPage(args) {
       }
     }));
     const failed = items.filter(it => !!it.error).length;
-    return {
+    const batch = {
       count: items.length,
       ok_count: items.length - failed,
       failed_count: failed,
       results: items
     };
+    if (readableMode) {
+      return { content: [{ type: 'text', text: formatReadableBatch(batch) }] };
+    }
+    return batch;
   }
 
   const rawUrl = requireString(args, 'url', 9, 2048).trim();
-  return fetchSinglePage(rawUrl, { maxChars, offset, query, includeLinks, format, distill, save: saveOpts ? true : false, saveOpts: saveOpts });
+  const out = await fetchSinglePage(rawUrl, { maxChars, offset, query, includeLinks, format, distill, save: saveOpts ? true : false, saveOpts: saveOpts });
+  if (readableMode) {
+    return { content: [{ type: 'text', text: formatReadableOutput(out) }] };
+  }
+  return out;
 }
 
 export async function toolCheckX(args) {
