@@ -110,23 +110,23 @@ const callTool = (tool, args) => new Promise((resolve, reject) => {
 });
 
 // 1. Bare site:wikidot query maps entire site & puts content pages ahead of component:
-const wikidotMap = await callTool('search', { query: 'site:japan-backrooms-wiki.wikidot.com', map_limit: 10 });
+const wikidotMap = await callTool('scout', { query: 'site:japan-backrooms-wiki.wikidot.com', map_limit: 10 });
 assert.equal(wikidotMap.site_map.kind, 'wikidot-sitemap');
 assert.equal(wikidotMap.site_map.total_urls, 4);
 assert.ok(!wikidotMap.results[0].url.includes('component:theme'), 'utility page must sort after content pages');
 
 // 2. Site-scoped CJK short query passes validation (previously rejected sparse-cjk)
-const cjkSite = await callTool('search', { query: 'site:japan-backrooms-wiki.wikidot.com 危険度5 階層' });
+const cjkSite = await callTool('scout', { query: 'site:japan-backrooms-wiki.wikidot.com 危険度5 階層' });
 assert.ok(cjkSite.site_map && cjkSite.site_map.paths.length === 4);
 
 // 3. Site-scoped MediaWiki query returns wiki-api search + allpages site_map
-const mwSearch = await callTool('search', { query: 'site:meta.miraheze.org stewards' });
+const mwSearch = await callTool('scout', { query: 'site:meta.miraheze.org stewards' });
 assert.equal(mwSearch.site_map.kind, 'mediawiki-api');
 assert.equal(mwSearch.site_map.total_urls, 3);
 assert.ok(mwSearch.results.some(r => r.title === 'Stewards'));
 
 // 4. fetch_page include_links:true returns >30 links (80 here, cap 200)
-const hub = await callTool('fetch_page', { url: 'https://hub.example.org/index', include_links: true });
+const hub = await callTool('read', { url: 'https://hub.example.org/index', include_links: true });
 assert.equal(hub.links.length, 80);
 
 console.log('ALL_SITE_DISCOVERY_TESTS_PASSED');

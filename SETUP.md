@@ -61,7 +61,7 @@ python3 bridge/se-bridge --trust-set spam.example "reported SEO farm"
 python3 bridge/se-bridge --trust-restore spam.example
 ```
 
-## 6. `report_issue` -> GitHub Issues
+## 6. `dispatch` -> GitHub Issues
 
-- On a host where the owner is logged into `gh` CLI (`issue_submit: true` in `bridge.json`), `report_issue` sanitizes `@mentions`/tokens, rate-limits (`<= 5/hr`), and files a GitHub Issue via `gh issue create`.
-- On any external install without `gh` auth (or with `se-bridge` offline), `report_issue` returns a pre-filled `https://github.com/<issue_repo>/issues/new?...` URL — zero GitHub tokens ship with the extension.
+- On a host where the owner is logged into `gh` CLI (`issue_submit: true` in `bridge.json`), `dispatch` sanitizes `@mentions`/tokens, rate-limits (`<= 5/hr`), and files a GitHub Issue via `gh issue create`.
+- On any external install without `gh` auth (or with `se-bridge` offline), `dispatch` returns a pre-filled `https://github.com/<issue_repo>/issues/new?...` URL — zero GitHub tokens ship with the extension.

@@ -149,12 +149,12 @@ await assert.rejects(
 
 // 2. Owner policy blocks gambling query via [anomaly:topic-blocked]
 await assert.rejects(
-  () => callTool('search', { query: 'best online casino slots bonus spins', engines: ['bing-rss'] }),
+  () => callTool('scout', { query: 'best online casino slots bonus spins', engines: ['bing-rss'] }),
   /\[anomaly:topic-blocked\]/
 );
 
 // 3. Allowed query succeeds, stamps topic, and demotes off-topic SERP hit
-const okRes = await callTool('search', { query: 'rust ownership borrow checker rules', engines: ['bing-rss'] });
+const okRes = await callTool('scout', { query: 'rust ownership borrow checker rules', engines: ['bing-rss'] });
 assert.equal(okRes.topic, 'rust');
 assert.equal(okRes.results[0].url, 'https://doc.rust-lang.org/ownership');
 assert.ok(okRes.results.every(r => r.age === undefined && r.source_engine !== 'ddg-browser' && r.source_engine !== 'ddg'), 'search output must omit age and ddg source_engine tags');
@@ -162,13 +162,13 @@ const casinoRow = okRes.results.find(r => r.url.includes('slots.example.org'));
 assert.ok(casinoRow && casinoRow.flags && casinoRow.flags.includes('off-topic(gambling)'), 'off-topic SERP result must be flagged and demoted');
 
 // 4. report_issue sends straight to /issue -> returns GitHub issue URL; fallback URL when offline
-const rep1 = await callTool('report_issue', { kind: 'other', target: 'broken-parser', detail: 'Sample reproduction report' });
+const rep1 = await callTool('dispatch', { kind: 'other', target: 'broken-parser', detail: 'Sample reproduction report' });
 assert.equal(rep1.issue_submitted, true);
 assert.equal(rep1.issue_url, 'https://github.com/lutherinodio/search-engine/issues/42');
 assert.equal(issuePayloads.length, 1);
 
 bridgeIssueOnline = false;
-const rep2 = await callTool('report_issue', { kind: 'other', target: 'offline-fallback', detail: 'Bridge offline fallback test' });
+const rep2 = await callTool('dispatch', { kind: 'other', target: 'offline-fallback', detail: 'Bridge offline fallback test' });
 assert.equal(rep2.issue_submitted, false);
 assert.ok(rep2.issue_url.startsWith('https://github.com/lutherinodio/search-engine/issues/new?'));
 

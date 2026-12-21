@@ -159,7 +159,7 @@ const callTool = (tool, args) => new Promise((resolve, reject) => {
 
 // 1. Fresh path + distill:true + max_chars:3000 + save:true
 bridgeCalls = [];
-const fresh = await callTool('fetch_page', {
+const fresh = await callTool('read', {
   url: 'https://example.com/rust',
   distill: true,
   max_chars: 3000,
@@ -179,7 +179,7 @@ assert.equal(bridgeCalls[0].max_chars, 3000);
 
 // 2. Cache hit path + distill:true (no max_chars, defaults to 4000 budget)
 bridgeCalls = [];
-const cached = await callTool('fetch_page', {
+const cached = await callTool('read', {
   url: 'https://example.com/rust',
   distill: true
 });
@@ -191,7 +191,7 @@ assert.equal(bridgeCalls[0].max_chars, 4000);
 
 // 3. Short query extract already <= budget skips unnecessary bridge call
 bridgeCalls = [];
-const shortExtract = await callTool('fetch_page', {
+const shortExtract = await callTool('read', {
   url: 'https://example.com/rust',
   distill: true,
   max_chars: 10000,
@@ -202,7 +202,7 @@ assert.equal(bridgeCalls.length, 0);
 
 // 4. Offset > 0 skips distillation (explicit pagination)
 bridgeCalls = [];
-const paged = await callTool('fetch_page', {
+const paged = await callTool('read', {
   url: 'https://example.com/rust',
   distill: true,
   max_chars: 1000,
@@ -214,7 +214,7 @@ assert.equal(bridgeCalls.length, 0);
 
 // 5. Bait-and-switch verdict is attached AND skips distillation
 bridgeCalls = [];
-const bait = await callTool('fetch_page', {
+const bait = await callTool('read', {
   url: 'https://example.com/bait',
   distill: true,
   query: 'rust quantum benchmarks'
@@ -225,14 +225,14 @@ assert.equal(bridgeCalls.length, 0);
 
 // 6. Structured data (CSV / JSON) skips distillation even with distill:true
 bridgeCalls = [];
-const csvDoc = await callTool('fetch_page', {
+const csvDoc = await callTool('read', {
   url: 'https://example.com/data.csv',
   distill: true,
   query: 'danger 5'
 });
 assert.equal(csvDoc.distilled, undefined, 'CSV must skip distillation');
 assert.equal(csvDoc.text.split('\n').length, 121, 'all CSV rows preserved');
-const jsonDoc = await callTool('fetch_page', {
+const jsonDoc = await callTool('read', {
   url: 'https://example.com/api',
   distill: true
 });

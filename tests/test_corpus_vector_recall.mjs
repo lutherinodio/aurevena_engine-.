@@ -121,13 +121,13 @@ const callTool = (tool, args) => new Promise((resolve, reject) => {
 
 // 1. Fetch page -> background indexPage embeds multiple passages into pages|vecs
 embedCalls = [];
-await callTool('fetch_page', { url: 'https://wiki.example.org/sanctuary' });
+await callTool('read', { url: 'https://wiki.example.org/sanctuary' });
 await new Promise(r => setTimeout(r, 50));
 assert.ok(storageData['pages|vecs'] && Array.isArray(storageData['pages|vecs']['https://wiki.example.org/sanctuary']));
 assert.equal(storageData['pages|vecs']['https://wiki.example.org/sanctuary'].length, 3, 'multi-passage vectors stored');
 
 // 2. Pure-concept search with ZERO lexical token overlap against Sanctuary Suite recalls it via local-pages
-const res = await callTool('search', {
+const res = await callTool('scout', {
   query: 'a place where you can never leave',
   engines: ['bing-rss']
 });
@@ -144,7 +144,7 @@ storageData['pages|idx'].list.push({
   date: Date.now() - 1000,
   excerpt: 'Rust ownership and borrowing guarantees memory safety.'
 });
-await callTool('search', { query: 'borrow checker safety', engines: ['bing-rss'] });
+await callTool('scout', { query: 'borrow checker safety', engines: ['bing-rss'] });
 assert.ok(Array.isArray(storageData['pages|vecs']['https://legacy.example.org/rust-book']), 'legacy entry backfilled');
 
 console.log('ALL_CORPUS_VECTOR_RECALL_TESTS_PASSED');

@@ -139,32 +139,32 @@ function readableBlock(code, msg, ctxQuery) {
     const why = HUMAN_ANOMALY[tag] || am[2].trim() || 'the input failed the quality gate';
     const rewriteHint = (!/raw-url/i.test(tag) && ctxQuery) ? buildQueryRewriteHint(ctxQuery) : '';
     const next = /raw-url/i.test(tag)
-      ? 'call fetch_page({ url }) for the page instead.'
+      ? 'call read({ url }) for the page instead.'
       : (/topic-blocked/i.test(tag)
-        ? 'search within allowed topics or update ~/.search-engine/policy.json on the host.'
+        ? 'query within allowed topics or update ~/.search-engine/policy.json on the host.'
         : 'state one specific subject in 4-14 words, for example "how does rust ownership prevent data races" or "best electric cars 2026 range comparison".' + rewriteHint);
-    return 'What happened: the search query was rejected by the quality gate.\nWhy: ' + why + '.\nDo this next: ' + next;
+    return 'What happened: the query was rejected by the quality gate.\nWhy: ' + why + '.\nDo this next: ' + next;
   }
   if (code === 'se_no_results') {
     return 'What happened: every engine ran, but nothing relevant came back.\nDo this next: rephrase with more specific terms, drop site: filters, or try synonyms — never repeat the identical query.';
   }
   if (code === 'se_rate_limited') {
-    return 'What happened: the request hit a rate limit.\nDo this next: wait a few minutes and retry; search chains rotate engines automatically when available.';
+    return 'What happened: the request hit a rate limit.\nDo this next: wait a few minutes and retry; chains rotate engines automatically when available.';
   }
   if (code === 'se_bot_gate') {
     return 'What happened: the site served an anti-bot challenge (Cloudflare/CAPTCHA/DataDome).\nDo this next: this cannot be bypassed — use a different source for the same information.';
   }
   if (code === 'se_forbidden_private') {
-    return 'What happened: the URL points at a private or local address.\nDo this next: only public http(s) URLs can be fetched.';
+    return 'What happened: the URL points at a private or local address.\nDo this next: only public http(s) URLs can be read.';
   }
   if (code === 'se_timeout') {
     return 'What happened: the request ran out of time.\nDo this next: retry once; if it fails again the host is down or throttling this device.';
   }
   if (code === 'se_fetch_failed') {
-    return 'What happened: the page could not be retrieved (missing, moved, or non-text content).\nDo this next: check the URL; if a real site keeps failing, file report_issue so it gets fixed.';
+    return 'What happened: the page could not be retrieved (missing, moved, or non-text content).\nDo this next: check the URL; if a real site keeps failing, send a dispatch so it gets fixed.';
   }
   if (code === 'se_internal') {
-    return 'What happened: an unexpected internal failure.\nDo this next: retry once; if reproducible, file report_issue with the tool and arguments used.';
+    return 'What happened: an unexpected internal failure.\nDo this next: retry once; if reproducible, send a dispatch with the command and arguments used.';
   }
   return '';
 }
@@ -178,8 +178,8 @@ function classifyErrorCode(msg, ctxQuery) {
   else if (/private host|blocked scheme|SSRF/i.test(m)) line = consoleLine('se_forbidden_private', m, 'public http(s) URLs only');
   else if (/timed out|timeout/i.test(m)) line = consoleLine('se_timeout', m, 'retry once; if persistent the host is down or rate-limiting this IP');
   else if (/no results|0 results|0 relevant results|search failed on all engines/i.test(m)) line = consoleLine('se_no_results', m, 'rephrase into a specific 4-14 word query; never repeat the identical query');
-  else if (/HTTP \d{3}|unsupported content type|fetch failed|network error|not exist/i.test(m)) line = consoleLine('se_fetch_failed', m, 'check the URL; use report_issue if the site is persistently broken');
-  else line = consoleLine('se_internal', m, 'unexpected failure; file report_issue if reproducible');
+  else if (/HTTP \d{3}|unsupported content type|fetch failed|network error|not exist/i.test(m)) line = consoleLine('se_fetch_failed', m, 'check the URL; use dispatch if the site is persistently broken');
+  else line = consoleLine('se_internal', m, 'unexpected failure; use dispatch if reproducible');
   code = line.match(/^SE\[([a-z_]+)\]/)[1];
   const block = readableBlock(code, m, ctxQuery);
   return block ? line + '\n\n' + block : line;
@@ -372,7 +372,7 @@ async function buildNewsValue(newsOut, query, lang, verify, trustMap, context, f
   if (context) value.context = context;
   if (freshness) value.freshness = freshness;
   if (flaggedNews.length > 0) {
-    value.guidance = 'Flagged results carry trust flags[] and were demoted; prefer unflagged sources and verify claims via fetch_page.';
+    value.guidance = 'Flagged results carry trust flags[] and were demoted; prefer unflagged sources and verify claims via read.';
   }
   if ((merge || (engFilter && engFilter.explicit)) && newsOut.errors && newsOut.errors.length > 0) {
     value.warnings = newsOut.errors;
@@ -798,7 +798,7 @@ export async function executeSearch(args, validatedQuery) {
   if (context) value.context = context;
   if (freshness) value.freshness = freshness;
   if (flagged.length > 0) {
-    value.guidance = 'Flagged results carry trust flags[] and were demoted; prefer unflagged sources and verify claims via fetch_page.';
+    value.guidance = 'Flagged results carry trust flags[] and were demoted; prefer unflagged sources and verify claims via read.';
   }
   if ((merge || (engFilter && engFilter.explicit)) && errors.length > 0) {
     value.warnings = errors;
@@ -1164,7 +1164,7 @@ export async function toolCheckX(args) {
 const REPORT_STORE = 'se|reports';
 const REPORT_MAX = 20;
 const DEFAULT_ISSUE_REPO = 'lutherinodio/search-engine';
-const REPORT_HINT = 'Hint: if this site/feature is unsupported or keeps failing, call report_issue {kind, target, detail} to verify and file it straight to the issue tracker.';
+const REPORT_HINT = 'Hint: if this site or engine keeps failing, call dispatch {kind, target, detail} to verify and send it straight to the issue tracker.';
 
 function buildIssueFallbackUrl(report, repo) {
   const cleanRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(repo || '')) ? repo : DEFAULT_ISSUE_REPO;
@@ -1919,19 +1919,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type !== 'mcp_tool_call') return;
   (async () => {
     switch (message.tool) {
-      case 'search': return await toolSearch(message.args || {});
-      case 'fetch_page': return await toolFetchPage(message.args || {});
-      case 'check_x': return await toolCheckX(message.args || {});
-      case 'report_issue': return await toolReportIssue(message.args || {});
+      case 'scout': return await toolSearch(message.args || {});
+      case 'read': return await toolFetchPage(message.args || {});
+      case 'pulse': return await toolCheckX(message.args || {});
+      case 'dispatch': return await toolReportIssue(message.args || {});
       default: throw new Error('unknown tool: ' + message.tool);
     }
   })().then(sendResponse, error => {
     let msg = error && error.message ? error.message : String(error);
-    if (message.tool === 'search' && /\[anomaly:raw-url\]/i.test(msg)) {
-      msg += ' Next step: call fetch_page({ url }) directly (or check_x({ url }) for x.com/twitter.com).';
-    } else if (message.tool === 'search' && /pass X\/Twitter @handles to check_x/i.test(msg)) {
-      msg += ' Next step: call check_x({ handle }) directly.';
-    } else if ((message.tool === 'search' || message.tool === 'fetch_page') && !/\[anomaly:|invalid argument:/i.test(msg)) {
+    if (message.tool === 'scout' && /\[anomaly:raw-url\]/i.test(msg)) {
+      msg += ' Next step: call read({ url }) directly (or pulse({ url }) for x.com/twitter.com).';
+    } else if (message.tool === 'scout' && /pass X\/Twitter @handles to pulse/i.test(msg)) {
+      msg += ' Next step: call pulse({ handle }) directly.';
+    } else if ((message.tool === 'scout' || message.tool === 'read') && !/\[anomaly:|invalid argument:/i.test(msg)) {
       msg += ' ' + REPORT_HINT;
     }
     msg = classifyErrorCode(msg, message.args && message.args.query);

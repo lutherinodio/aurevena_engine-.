@@ -186,10 +186,10 @@ export function validateSearchQuery(query) {
   const { q, withoutOps, siteFilter, alnum, cjkCount, rawWords, words } = parseQueryParts(query);
   const validSiteHost = !!(siteFilter && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(siteFilter));
   if (/^https?:\/\/\S+$/i.test(q)) {
-    throw new Error('invalid argument: query rejected [anomaly:raw-url]: pass URLs to fetch_page, not search');
+    throw new Error('invalid argument: query rejected [anomaly:raw-url]: pass URLs to read, not scout');
   }
   if (/^@[A-Za-z0-9_]{1,20}$/.test(q)) {
-    throw new Error('invalid argument: query rejected [anomaly:under-specified]: pass X/Twitter @handles to check_x, not search');
+    throw new Error('invalid argument: query rejected [anomaly:under-specified]: pass X/Twitter @handles to pulse, not scout');
   }
   if (LLM_CONTROL_RE.test(q)) {
     throw new Error('invalid argument: query rejected [anomaly:symbol-noise]: control or prompt-template delimiters are not valid search queries');
