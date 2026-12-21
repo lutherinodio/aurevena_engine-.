@@ -1,14 +1,17 @@
 {
+  "author": "lutherinodio",
   "background": {
     "service_worker": "worker.js",
     "type": "module"
   },
   "description": "Web search, news, and page/PDF/transcript reading MCP tools with Markdown extraction, query-focused distillation, and domain safety checks. Leave engines unset for general web search.",
+  "homepage_url": "https://github.com/lutherinodio/search-engine",
   "host_permissions": [
     "https://*/*"
   ],
   "icon": "icon.svg",
   "id": "search-engine",
+  "license": "Apache-2.0",
   "manifest_version": 3,
   "mcp_tools": [
     {
