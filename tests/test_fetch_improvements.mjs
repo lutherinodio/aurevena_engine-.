@@ -7,6 +7,7 @@ import { webcrypto } from 'node:crypto';
 
 const extDir = process.env.SE_EXT_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../extension');
 const storageData = {};
+const writtenFiles = {};
 let messageHandler = null;
 let bridgeFetchCalls = [];
 let bridgePdfCalls = [];
@@ -79,6 +80,24 @@ const sandbox = {
         text: 'Extracted PDF text content. '.repeat(20)
       }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
+    if (u.startsWith('https://nier.fandom.com/api.php')) {
+      const richWikiHtml = `
+        <div class="mw-parser-output">
+          <aside class="portable-infobox"><h2 class="pi-title">YoRHa</h2><img data-src="https://static.wikia.nocookie.net/nier/images/c/c5/YoRHa_Symbol.png/revision/latest/scale-to-width-down/180" src="data:image/gif;base64,R0lGODlhAQAB" alt="YoRHa Symbol"><div class="pi-data"><h3>Founded</h3><div>c. 11940<sup class="reference"><a href="#cite_note-1">[1]</a></sup></div></div></aside>
+          <h2>Characters<a class="headerlink" href="#Characters">¶</a></h2>
+          <p><span typeof="mw:File"><a href="/wiki/Pod_153"><img width="80" height="80" alt="Pod 153" src="data:image/gif;base64,R0lGODlhAQAB" data-src="https://static.wikia.nocookie.net/nier/images/a/a9/Pod_153_Icon.png/revision/latest/scale-to-width-down/80"></a></span><br><a href="/wiki/Pod_153">Pod 153</a></p>
+          <ul><li><span typeof="mw:File"><a href="https://static.wikia.nocookie.net/nier/images/1/17/Pod_567_Icon.png/revision/latest"><img width="25" height="25" alt="Pod 567 Icon" src="data:image/gif;base64,R0lGODlhAQAB" data-src="https://static.wikia.nocookie.net/nier/images/1/17/Pod_567_Icon.png/revision/latest/scale-to-width-down/25"></a></span> <a href="/wiki/Pod_567">Pod 567</a></li></ul>
+          <p>${'Elite android force deployed across Earth to fight machine lifeforms. '.repeat(6)}</p>
+          <p>Uses <code><a href="/wiki/While">while</a></code> loops.</p>
+          <svg class="octicon" width="16" height="16"><path d="M0 0"></path></svg>
+          <table><tr><th>Role</th><th>Notes</th></tr><tr><td>Scanner</td><td>Recon\nunit <img width="20" height="20" alt="Edit" src="https://example.org/edit.png"></td></tr><tr><td></td><td></td></tr></table>
+          <h2>References</h2>
+          <ol><li id="cite_note-1"><span class="mw-cite-backlink"><a href="#cite_ref-1">↑</a></span> World Guide</li></ol>
+        </div>`;
+      return new Response(JSON.stringify({ parse: { title: 'YoRHa', text: richWikiHtml } }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    }
     if (u.includes('miraheze.org') || u === 'https://gated.example.com/article' || u === 'https://gated.example.com/paper.pdf') {
       return new Response('Forbidden', { status: 403, headers: { 'content-type': 'text/html' } });
     }
@@ -119,6 +138,10 @@ const sandbox = {
           return JSON.stringify({ url: 'http://127.0.0.1:8771', token: 'test-token' });
         }
         throw new Error('ENOENT');
+      },
+      writeFile: async ({ path: p, data }) => {
+        writtenFiles[p] = data;
+        return { path: p };
       }
     }
   }
@@ -192,5 +215,22 @@ const readableBatch = await callTool('read', {
 assert.ok(Array.isArray(readableBatch.content) && readableBatch.content[0].type === 'text', 'readable batch returns MCP text content');
 assert.ok(readableBatch.content[0].text.includes('Batch read: 1/2 succeeded, 1 failed'), 'readable batch summarizes counts');
 assert.ok(readableBatch.content[0].text.includes('# Error: https://captcha.example.com/blocked'), 'readable batch formats errors cleanly');
+
+// 6. Full-page extract + saved .md end-to-end check on MediaWiki/Fandom HTML
+const savedPage = await callTool('read', {
+  url: 'https://nier.fandom.com/wiki/YoRHa',
+  save: true,
+  max_chars: 250
+});
+const savedMatch = readableText => (readableText.match(/- Saved to: ([^\n]+)/) || [])[1];
+const savedFilePath = savedMatch(savedPage.content[0].text);
+assert.ok(savedFilePath && writtenFiles[savedFilePath], 'saved full markdown file written');
+const fullSaved = writtenFiles[savedFilePath];
+assert.ok(fullSaved.includes('![Pod 153](https://static.wikia.nocookie.net/nier/images/a/a9/Pod_153_Icon.png/revision/latest/scale-to-width-down/400)'), 'portrait image recovered, upscaled, and emitted cleanly without [![ wrapper');
+assert.ok(!fullSaved.includes('[![') && !fullSaved.includes('Pod 567 Icon') && !fullSaved.includes('[1]') && !fullSaved.includes('↑'), 'no linked-image syntax, no 25x25 inline bullet icon, no [1]/↑ clutter');
+assert.ok(fullSaved.includes('- [Pod 567](https://nier.fandom.com/wiki/Pod_567)'), 'bullet text link preserved cleanly');
+assert.ok(fullSaved.includes('[`while`](https://nier.fandom.com/wiki/While)'), 'code-wrapped link formatted properly');
+assert.ok(fullSaved.includes('| Scanner | Recon unit |') && !fullSaved.includes('| | |'), 'table cell flattened and empty rows/20px icon stripped');
+assert.ok(!fullSaved.includes('```svg') && !fullSaved.includes('¶'), 'UI octicon SVG and headerlink pilcrow stripped');
 
 console.log('ALL_FETCH_IMPROVEMENT_TESTS_PASSED');

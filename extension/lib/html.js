@@ -145,7 +145,6 @@ function escapeMdLabel(label) {
 function formatMdLink(label, abs) {
   const trimmed = String(label || '').trim();
   if (!trimmed) return '';
-  if (/^!\[/.test(trimmed)) return '[' + trimmed + '](' + encodeMdUrl(abs) + ')';
   return '[' + escapeMdLabel(trimmed) + '](' + encodeMdUrl(abs) + ')';
 }
 
@@ -157,13 +156,38 @@ function wrapInlineDelim(inner, delim) {
   return (m ? m[1] : '') + delim + core + delim + (m ? m[3] : '');
 }
 
+function wrapCodeDelim(inner) {
+  const raw = String(inner || '');
+  const m = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+  const core = m ? m[2].trim() : raw.trim();
+  if (!core) return '';
+  const lead = m ? m[1] : '';
+  const tail = m ? m[3] : '';
+  // Preserve clickable links inside <code><a>text</a></code> as [`text`](url)
+  // rather than wrapping raw Markdown link syntax inside backticks.
+  const onlyLink = core.match(/^\[((?:[^\[\]]|\\\[|\\\])+)\]\(([^)]+)\)$/);
+  if (onlyLink) {
+    return lead + '[`' + onlyLink[1].replace(/`/g, '') + '`](' + onlyLink[2] + ')' + tail;
+  }
+  return lead + '`' + core + '`' + tail;
+}
+
+function imgDimAttr(tag, name) {
+  const m = String(tag || '').match(new RegExp('\\b' + name + '=(?:"(\\d+)"|\'(\\d+)\'|(\\d+))', 'i'));
+  return m ? Number(m[1] || m[2] || m[3]) : 0;
+}
+
 function isTinyIconImg(tag, srcAbs, alt) {
-  // Only UI chrome (Fandom/Vector icon classes) is dropped here. Size- and
-  // name-based rules misfired on real wiki content: Fandom avatar files are
-  // named *_Icon.png and rendered as small thumbnails, so e.g. every YoRHa
-  // character portrait was stripped (2026-12-22). Small thumbnails are kept
-  // and upscaled by upgradeThumbUrl instead.
-  return /\b(?:wds-icon|mw-ui-icon|vector-icon)\b/i.test(tag);
+  // Drop UI chrome classes and tiny decorative inline icons (e.g. 25x25
+  // bullet icons, 20x20 edit pencils, 16x16 badges, 1x1 tracking pixels).
+  // Larger portrait cards (e.g. Fandom 80x80 avatars) and figures stay and
+  // are upscaled by upgradeThumbUrl.
+  if (/\b(?:wds-icon|mw-ui-icon|vector-icon)\b/i.test(tag)) return true;
+  const w = imgDimAttr(tag, 'width');
+  const h = imgDimAttr(tag, 'height');
+  if ((w > 0 && w <= 36) || (h > 0 && h <= 36)) return true;
+  if (/\/(?:OOjs_UI_icon|Flag_of_|Ambox_|Emblem-|Edit-clear)/i.test(String(srcAbs || ''))) return true;
+  return false;
 }
 
 function stripReferenceSups(html) {
@@ -193,22 +217,43 @@ function extractImgAlt(tag) {
   return collapseWhitespace(raw).replace(/[\[\]]/g, '');
 }
 
-function convertImagesInHtml(html, baseUrl, padSpaces) {
+function formatImgMarkdown(tag, baseUrl, opts) {
+  const abs = extractImgSrc(tag, baseUrl);
+  if (!abs) return '';
+  const alt = extractImgAlt(tag);
+  if (isTinyIconImg(tag, abs, alt)) return '';
+  const md = '![' + (alt || 'image') + '](' + encodeMdUrl(upgradeThumbUrl(abs)) + ')';
+  if (opts && opts.inTable) return ' ' + md + ' ';
+  return '\n\n' + md + '\n\n';
+}
+
+function convertImagesInHtml(html, baseUrl, opts) {
+  // Unwrap image-only <a><img></a> links directly to ![alt](img): nested
+  // [![alt](img)](href) syntax bloats output, repeats File:/lightbox URLs,
+  // and breaks inline/bullet rendering in Markdown viewers.
   let out = String(html || '').replace(/<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi, (full) => {
-    const abs = extractImgSrc(full, baseUrl);
-    const alt = extractImgAlt(full);
-    if (!abs || isTinyIconImg(full, abs, alt)) return '';
-    return full;
+    const imgM = full.match(/<img\b[^>]*>/i);
+    return imgM ? formatImgMarkdown(imgM[0], baseUrl, opts) : '';
   });
-  out = out.replace(/<img\b[^>]*>/gi, (tag) => {
-    const abs = extractImgSrc(tag, baseUrl);
-    if (!abs) return ' ';
-    const alt = extractImgAlt(tag);
-    if (isTinyIconImg(tag, abs, alt)) return '';
-    const md = '![' + (alt || 'image') + '](' + encodeMdUrl(upgradeThumbUrl(abs)) + ')';
-    return padSpaces ? ' ' + md + ' ' : md;
+  return out.replace(/<img\b[^>]*>/gi, (tag) => formatImgMarkdown(tag, baseUrl, opts) || (opts && opts.inTable ? ' ' : ''));
+}
+
+function convertLinksInHtml(fragment, baseUrl) {
+  return String(fragment || '').replace(/<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_, h1, h2, text) => {
+    const href = h1 !== undefined ? h1 : h2;
+    const rawText = decodeEntities(stripTags(text));
+    const imgs = [];
+    const textOnly = rawText.replace(/!\[[^\]]*\]\([^)]+\)/g, (m) => {
+      imgs.push(m);
+      return ' ';
+    });
+    const label = collapseWhitespace(textOnly);
+    const abs = absUrl(decodeEntities(href), baseUrl);
+    const linkMd = label ? (/^https?:/i.test(abs) ? formatMdLink(label, abs) : label) : '';
+    if (!imgs.length) return linkMd;
+    const imgBlock = imgs.join('\n\n');
+    return linkMd ? imgBlock + '\n\n' + linkMd : imgBlock;
   });
-  return out;
 }
 
 function stripBalancedTagByMarker(html, openRe, tagName) {
@@ -236,23 +281,27 @@ function stripBalancedTagByMarker(html, openRe, tagName) {
   return pos === 0 ? html : out + html.slice(pos);
 }
 
-function inlineMarkdown(fragment, baseUrl) {
-  let s = convertImagesInHtml(stripReferenceSups(fragment), baseUrl, true);
-  s = s.replace(/<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_, h1, h2, text) => {
-    const href = h1 !== undefined ? h1 : h2;
-    const label = collapseWhitespace(decodeEntities(stripTags(text)));
-    if (!label) return '';
-    const abs = absUrl(decodeEntities(href), baseUrl);
-    return /^https?:/i.test(abs) ? formatMdLink(label, abs) : label;
-  });
+function convertInlineMarkup(fragment, baseUrl, opts) {
+  const newlineBr = !!(opts && opts.newlineBr);
+  const inTable = !!(opts && opts.inTable);
+  let s = convertImagesInHtml(stripReferenceSups(fragment), baseUrl, { inTable });
+  s = convertLinksInHtml(s, baseUrl).replace(/\]\(([^)]+)\)\[/g, ']($1) [');
   s = s.replace(/<(?:b|strong)\b[^>]*>([\s\S]*?)<\/(?:b|strong)>/gi, (_, inner) => wrapInlineDelim(inner, '**'));
   s = s.replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, (_, inner) => wrapInlineDelim(inner, '*'));
   s = s.replace(/<(?:del|s|strike)\b[^>]*>([\s\S]*?)<\/(?:del|s|strike)>/gi, (_, inner) => wrapInlineDelim(inner, '~~'));
-  s = s.replace(/<(?:code|kbd)\b[^>]*>([\s\S]*?)<\/(?:code|kbd)>/gi, (_, inner) => wrapInlineDelim(inner, '`'));
-  s = s.replace(/<br\b[^>]*>/gi, ' ');
-  return collapseWhitespace(decodeEntities(stripTags(s)))
+  s = s.replace(/<(?:code|kbd)\b[^>]*>([\s\S]*?)<\/(?:code|kbd)>/gi, (_, inner) => wrapCodeDelim(inner));
+  s = s.replace(/<br\b[^>]*>/gi, newlineBr ? '\n' : ' ');
+  const plain = decodeEntities(stripTags(s));
+  if (newlineBr) {
+    return plain.replace(/[\u00A0 \t]+/g, ' ').replace(/ +([,.;:!?](?:\s|$))/g, '$1').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n').trim();
+  }
+  return collapseWhitespace(plain)
     .replace(/ +([,.;:!?](?:\s|$))/g, '$1')
     .replace(/\*{4,}/g, '**');
+}
+
+function inlineMarkdown(fragment, baseUrl, opts) {
+  return convertInlineMarkup(fragment, baseUrl, opts);
 }
 
 function tableToMarkdown(inner, baseUrl) {
@@ -265,9 +314,9 @@ function tableToMarkdown(inner, baseUrl) {
     const cellRe = /<(?:th|td)\b[^>]*>([\s\S]*?)<\/(?:th|td)>/gi;
     let c;
     while ((c = cellRe.exec(m[1])) !== null) {
-      cells.push(inlineMarkdown(c[1], baseUrl).replace(/\|/g, '\\|'));
+      cells.push(inlineMarkdown(c[1], baseUrl, { inTable: true }).replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').replace(/\|/g, '\\|').trim());
     }
-    if (cells.length) rows.push(cells);
+    if (cells.length && cells.some(Boolean)) rows.push(cells);
   }
   if (!rows.length) return '';
   const width = Math.max(...rows.map(r => r.length));
@@ -349,7 +398,8 @@ export function htmlToMarkdown(html, baseUrl) {
     // ((?:<span...>|[\s\S])*?<\/span>) was exponentially backtrackable on
     // crafted unclosed-span HTML
     .replace(/<span\b[^>]*class="[^"]*mw-editsection[^"]*"[^>]*>[\s\S]*?<\/span>/gi, ' ')
-    .replace(/<a\b[^>]*\b(?:veaction=edit|action=edit(?:&amp;|&)section=)[^>]*>[\s\S]*?<\/a>/gi, ' ');
+    .replace(/<a\b[^>]*\b(?:veaction=edit|action=edit(?:&amp;|&)section=)[^>]*>[\s\S]*?<\/a>/gi, ' ')
+    .replace(/<a\b[^>]*class="[^"]*\b(?:headerlink|anchorjs-link|hash-link)\b[^"]*"[^>]*>[\s\S]*?<\/a>/gi, '');
   t = stripBalancedTagByMarker(t, /<div\b[^>]*(?:\bid=["']toc["']|\bclass=["'][^"']*\btoc\b[^"']*["'])[^>]*>/gi, 'div');
   t = stripBalancedTagByMarker(t, /<span\b[^>]*style=["'][^"']*display\s*:\s*none[^"']*["'][^>]*>/gi, 'span');
   t = stripBalancedTagByMarker(t, /<div\b[^>]*style=["'][^"']*display\s*:\s*none[^"']*["'][^>]*>/gi, 'div');
@@ -378,16 +428,25 @@ export function htmlToMarkdown(html, baseUrl) {
   t = t.replace(/<(h[1-6]|a)\b([^>]*)>([\s\S]*?)<\/\1>/gi, (_, tag, attrs, inner) => {
     return '<' + tag + attrs + '>' + inner.replace(/<svg\b[\s\S]*?<\/svg>/gi, ' ') + '</' + tag + '>';
   });
+  const codeBlocks = [];
   t = t.replace(/<pre\b[^>]*class="[^"]*mermaid[^"]*"[^>]*>([\s\S]*?)<\/pre>/gi, (_, code) => {
     return '\n```mermaid\n' + collapseWhitespace(decodeEntities(stripTags(code))) + '\n```\n';
   });
   t = t.replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, (svg) => {
-    if (/\b(?:wds-icon|mw-ui-icon|vector-icon)\b/i.test(svg)) return ' ';
-    return '\n```svg\n' + svg.replace(/\s+/g, ' ') + '\n```\n';
+    if (
+      /\b(?:wds-icon|mw-ui-icon|vector-icon|octicon|icon)\b/i.test(svg) ||
+      /\baria-hidden=["']true["']/i.test(svg) ||
+      /<use\b/i.test(svg)
+    ) return ' ';
+    const w = imgDimAttr(svg, 'width');
+    const h = imgDimAttr(svg, 'height');
+    if ((w > 0 && w <= 48) || (h > 0 && h <= 48)) return ' ';
+    const slot = codeBlocks.length;
+    codeBlocks.push('```svg\n' + svg.replace(/\s+/g, ' ').trim() + '\n```');
+    return '\n\uE000SE_CB_' + slot + '\uE000\n';
   });
   t = convertInfoboxes(t, baseUrl);
   t = convertTables(t, baseUrl);
-  const codeBlocks = [];
   t = t.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, code) => {
     const langM = code.match(/<code\b[^>]*class="[^"]*\blanguage-([a-zA-Z0-9_+-]+)\b[^"]*"/i);
     const langTag = langM ? langM[1].toLowerCase() : '';
@@ -412,30 +471,13 @@ export function htmlToMarkdown(html, baseUrl) {
     const d = inlineMarkdown(dt, baseUrl);
     return d ? '\n**' + d + '**\n' : '\n';
   });
-  t = convertImagesInHtml(t, baseUrl, false);
+  t = convertImagesInHtml(t, baseUrl);
   t = t.replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, q) => {
     return '\n> ' + inlineMarkdown(q, baseUrl).replace(/\n/g, '\n> ') + '\n';
   });
   // Lists: innermost-first recursive conversion. The flat li replace closed on
   // the first inner </li>, flattening nested lists into orphaned tags.
-  const itemToMdLines = (item) => {
-    // like inlineMarkdown but newline-preserving so nested/converted list
-    // content keeps its structure
-    let s = convertImagesInHtml(stripReferenceSups(item), baseUrl, true);
-    s = s.replace(/<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_, h1, h2, text) => {
-      const href = h1 !== undefined ? h1 : h2;
-      const label = collapseWhitespace(decodeEntities(stripTags(text)));
-      if (!label) return '';
-      const abs = absUrl(decodeEntities(href), baseUrl);
-      return /^https?:/i.test(abs) ? formatMdLink(label, abs) : label;
-    });
-    s = s.replace(/<(?:b|strong)\b[^>]*>([\s\S]*?)<\/(?:b|strong)>/gi, (_, inner) => wrapInlineDelim(inner, '**'));
-    s = s.replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, (_, inner) => wrapInlineDelim(inner, '*'));
-    s = s.replace(/<(?:code|kbd)\b[^>]*>([\s\S]*?)<\/(?:code|kbd)>/gi, (_, inner) => wrapInlineDelim(inner, '`'));
-    s = s.replace(/<br\b[^>]*>/gi, '\n');
-    s = decodeEntities(stripTags(s));
-    return s.replace(/[ \t]+/g, ' ').replace(/ +([,.;:!?](?:\s|$))/g, '$1').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n').trim();
-  };
+  const itemToMdLines = (item) => convertInlineMarkup(item, baseUrl, { newlineBr: true });
   const renderList = (tag, inner) => {
     // split top-level <li> items by depth so nested lists stay inside their item
     const items = [];
@@ -469,40 +511,35 @@ export function htmlToMarkdown(html, baseUrl) {
     t = t.replace(/<(ul|ol)\b[^>]*>((?:(?!<(?:ul|ol)\b)[\s\S])*?)<\/\1>/gi, (_, tag, inner) => renderList(tag.toLowerCase(), inner));
     listLoops++;
   }
-  t = t.replace(/<hr\b[^>]*>/gi, '\n---\n');
-  t = t.replace(/<br\b[^>]*>/gi, '\n');
   t = t.replace(/<figcaption[^>]*>([\s\S]*?)<\/figcaption>/gi, (_, cap) => {
     const c = inlineMarkdown(cap, baseUrl);
     return c ? '\n_Caption: ' + c + '_\n' : '\n';
   });
+  t = t.replace(/<hr\b[^>]*>/gi, '\n---\n');
+  t = t.replace(/<br\b[^>]*>/gi, '\n');
   t = t.replace(/<p\b[^>]*>([\s\S]*?)<\/p>/gi, (full, inner) => {
     if (inner.includes('```')) return full;
     const p = inlineMarkdown(inner, baseUrl);
     return p ? '\n' + p + '\n' : '\n';
   });
   t = t.replace(/<\/(?:p|div|section|article|h[1-6]|dl|dd|dt|ul|ol|table|tr|figure|figcaption|aside|main|header)>/gi, '\n');
-  t = t.replace(/<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_, h1, h2, text) => {
-    const href = h1 !== undefined ? h1 : h2;
-    const label = collapseWhitespace(decodeEntities(stripTags(text)));
-    if (!label) return '';
-    const abs = absUrl(decodeEntities(href), baseUrl);
-    return /^https?:/i.test(abs) ? formatMdLink(label, abs) : label;
-  });
+  t = convertLinksInHtml(t, baseUrl).replace(/\]\(([^)]+)\)\[/g, ']($1) [');
   const decoded = decodeEntities(stripTags(t));
   const rawLines = decoded.split('\n').map(l => {
-    const m = l.match(/^([ \t]*)(.*)$/);
+    const m = l.match(/^([\u00A0 \t]*)(.*)$/);
     const body = (m ? m[2] : l)
-      .replace(/[ \t]+/g, ' ')
+      .replace(/[\u00A0 \t]+/g, ' ')
       .replace(/ +([,.;:!?](?:\s|$))/g, '$1')
       .trimEnd();
     if (!body) return '';
-    if (m && m[1] && /^(?:[-*]|\d+\.)\s/.test(body)) return m[1].slice(0, 8) + body;
+    if (m && m[1] && /^(?:[-*]|\d+\.)\s/.test(body)) return m[1].replace(/\u00A0/g, ' ').slice(0, 8) + body;
     return body;
   });
-  // Drop redundant plain caption lines directly matching the previous image alt text.
+  // Drop redundant 1-2 line plain caption echoes matching the previous image alt.
   const lines = [];
   let prevImgAlt = '';
-  for (const ln of rawLines) {
+  for (let i = 0; i < rawLines.length; i++) {
+    const ln = rawLines[i];
     if (!ln) {
       lines.push('');
       continue;
@@ -513,9 +550,18 @@ export function htmlToMarkdown(html, baseUrl) {
       lines.push(ln);
       continue;
     }
-    if (prevImgAlt && collapseWhitespace(ln.replace(/^_Caption:\s*|_+$/g, '')) === prevImgAlt) {
-      prevImgAlt = '';
-      continue;
+    if (prevImgAlt) {
+      const clean1 = collapseWhitespace(ln.replace(/^_Caption:\s*|_+$/g, ''));
+      if (clean1 === prevImgAlt) {
+        prevImgAlt = '';
+        continue;
+      }
+      const nextClean = collapseWhitespace((rawLines[i + 1] || '').replace(/_+$/g, ''));
+      if (nextClean && collapseWhitespace(clean1 + ' ' + nextClean) === prevImgAlt) {
+        prevImgAlt = '';
+        i++;
+        continue;
+      }
     }
     prevImgAlt = '';
     lines.push(ln);
