@@ -695,7 +695,7 @@ export async function searchNewsChain(query, maxResults, lang, engFilter, merge,
 }
 
 const WIKIDOT_UTILITY_PATH_RE = /^\/(?:(?:component|nav|css|theme|admin|system|search|fragment|poll|author|workbench|moderation):|forum\/)/i;
-const SITE_MAP_CACHE_PREFIX = 'se|qm|';
+const SITE_MAP_CACHE_PREFIX = 'se|qm2|';
 
 export function classifySiteHost(rawHost) {
   const host = String(rawHost || '').toLowerCase().replace(/^www\./, '');
@@ -737,20 +737,36 @@ async function fetchSiteIndex(siteInfo) {
   let entryOrigin = siteInfo.origin;
 
   if (siteInfo.kind === 'mediawiki-api') {
-    const url = siteInfo.apiBase + '?action=query&list=allpages&aplimit=500&apfilterredir=nonredirects&format=json&utf8=1';
-    const { body } = await httpTextWithTlsFallback(url);
-    const data = JSON.parse(body);
-    const pages = data && data.query && Array.isArray(data.query.allpages) ? data.query.allpages : [];
-    hasMore = !!(data && data.continue);
-    entries = pages.map(p => {
-      const title = String(p && p.title ? p.title : '').trim();
-      return title ? {
-        path: '/wiki/' + encodeURIComponent(title.replace(/ /g, '_')),
-        label: title,
-        lastmod: '',
-        utility: false
-      } : null;
-    }).filter(Boolean);
+    let apContinue = '';
+    const seenTitleNorm = new Set();
+    for (let page = 0; page < 6 && entries.length < 3000; page++) {
+      const url = siteInfo.apiBase + '?action=query&list=allpages&aplimit=500&apfilterredir=nonredirects&format=json&utf8=1'
+        + (apContinue ? '&apcontinue=' + encodeURIComponent(apContinue) : '');
+      const { body } = await httpTextWithTlsFallback(url);
+      const data = JSON.parse(body);
+      const pages = data && data.query && Array.isArray(data.query.allpages) ? data.query.allpages : [];
+      for (const p of pages) {
+        const title = String(p && p.title ? p.title : '').trim();
+        if (!title) continue;
+        const normKey = title.replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+        if (seenTitleNorm.has(normKey)) continue;
+        seenTitleNorm.add(normKey);
+        entries.push({
+          path: '/wiki/' + encodeURIComponent(title.replace(/ /g, '_')),
+          label: title,
+          lastmod: '',
+          utility: false
+        });
+        if (entries.length >= 3000) break;
+      }
+      apContinue = data && data.continue && typeof data.continue.apcontinue === 'string'
+        ? data.continue.apcontinue
+        : '';
+      if (!apContinue || entries.length >= 3000) {
+        hasMore = !!apContinue;
+        break;
+      }
+    }
   } else {
     const sitemapUrl = siteInfo.origin + '/sitemap.xml';
     const { body } = await httpTextWithTlsFallback(sitemapUrl);
@@ -790,6 +806,7 @@ async function fetchSiteIndex(siteInfo) {
 export async function discoverSitePages(siteFilter, queryTerms, opts) {
   const maxResults = (opts && opts.maxResults) || 10;
   const mapLimit = (opts && opts.mapLimit) || 200;
+  const mapSite = !!(opts && opts.mapSite);
   const allowGenericSitemap = !!(opts && opts.allowGenericSitemap);
   const host = String(siteFilter || '').toLowerCase().replace(/^www\./, '').replace(/\.+$/, '');
   if (!host) return null;
@@ -897,15 +914,35 @@ export async function discoverSitePages(siteFilter, queryTerms, opts) {
     }));
   }
 
-  const mapSlice = scoredEntries.slice(0, mapLimit);
+  const wantFullMap = mapSite || !terms;
+  let allMapPaths;
+  if (wantFullMap) {
+    allMapPaths = scoredEntries.map(x => x.e.path);
+  } else {
+    const matched = [];
+    const seenPaths = new Set();
+    for (const r of wikiSearchResults) {
+      try {
+        const p = new URL(r.url).pathname + new URL(r.url).search;
+        if (p && !seenPaths.has(p)) { seenPaths.add(p); matched.push(p); }
+      } catch (e) { /* ignore malformed search url */ }
+    }
+    for (const x of scoredEntries) {
+      if (x.hitW <= 0) break;
+      if (!seenPaths.has(x.e.path)) { seenPaths.add(x.e.path); matched.push(x.e.path); }
+    }
+    allMapPaths = matched;
+  }
+  const mapPaths = allMapPaths.slice(0, mapLimit);
   const siteMap = entries.length > 0 ? {
     host: siteInfo.host,
     kind: siteInfo.kind,
     origin: origin,
     total_urls: entries.length,
-    returned: mapSlice.length,
-    truncated: entries.length > mapSlice.length || !!(indexData && indexData.hasMore),
-    paths: mapSlice.map(x => x.e.path)
+    returned: mapPaths.length,
+    filtered: !wantFullMap,
+    truncated: wantFullMap ? (entries.length > mapPaths.length || !!(indexData && indexData.hasMore)) : (allMapPaths.length > mapPaths.length),
+    paths: mapPaths
   } : null;
 
   return { results, siteMap };

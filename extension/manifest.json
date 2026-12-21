@@ -71,7 +71,7 @@
           },
           "map_site": {
             "default": false,
-            "description": "When using `site:\u003chost\u003e`, also fetch that site's sitemap/page index and return `site_map.paths[]` (automatically enabled for wikis and Wikidot sites).",
+            "description": "When using `site:\u003chost\u003e` with search terms, pass `true` to return the full sitemap/page index in `site_map.paths[]` (otherwise only matching slugs are included; bare `site:\u003chost\u003e` always returns the full index).",
             "type": "boolean"
           },
           "max_results": {

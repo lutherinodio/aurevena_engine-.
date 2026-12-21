@@ -470,6 +470,7 @@ export async function executeSearch(args, validatedQuery) {
     ? discoverSitePages(siteFilter, siteDiscoveryTerms, {
       maxResults,
       mapLimit,
+      mapSite,
       allowGenericSitemap: mapSite || !siteDiscoveryTerms
     }).catch(() => null)
     : null;

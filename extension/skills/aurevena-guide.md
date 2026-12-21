@@ -24,7 +24,7 @@ Each user needs their **agent or setup script** to activate the local loopback b
 - **If rejected (`[anomaly:*]`)**: wait or add at least one concrete >=5-char/numeric term (e.g. `"benchmark"`, `"2026"`, `"architecture"`) or switch topics.
 - `max_results` is clamped `1-20` (default `10`; aliases `limit` / `num_results` work) and `fetch_top` is clamped `0-5`.
 - Use `merge: true` for multi-engine fusion.
-- Use `site:<wiki-or-wikidot-host>` (or `map_site: true`, `map_limit`) to map pages across a wiki via `site_map.paths[]`.
+- Use `site:<wiki-or-wikidot-host>` (pass `map_site: true` alongside search terms or bare `site:<host>` for the full `site_map.paths[]` index; targeted `site:<host> <terms>` filters `site_map.paths[]` to matched slugs only).
 - Leave `engines` omitted for broad web search. Never pass `stackexchange`, `hacker-news`, `europepmc`, `wikipedia`, or `brave` for general queries.
 
 ## 3. Reading Pages, PDFs, and YouTube (`read`)

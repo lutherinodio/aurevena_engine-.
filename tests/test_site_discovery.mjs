@@ -52,9 +52,26 @@ const sandbox = {
     }
     if (u.startsWith('https://heroes.fandom.com/api.php')) {
       if (u.includes('list=allpages')) {
-        return new Response(JSON.stringify({ query: { allpages: [{ pageid: 1, ns: 0, title: 'Main Page' }] } }), {
-          status: 200, headers: { 'content-type': 'application/json' }
-        });
+        if (u.includes('apcontinue=Sylar')) {
+          return new Response(JSON.stringify({
+            query: {
+              allpages: [
+                { pageid: 3, ns: 0, title: 'Sylar' },
+                { pageid: 4, ns: 0, title: 'Telepathy' }
+              ]
+            }
+          }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({
+          continue: { apcontinue: 'Sylar', continue: '-||' },
+          query: {
+            allpages: [
+              { pageid: 1, ns: 0, title: 'Arthur Petrelli' },
+              { pageid: 2, ns: 0, title: 'Arthur\u00A0Petrelli' },
+              { pageid: 5, ns: 0, title: 'Coach Lewis' }
+            ]
+          }
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
       if (u.includes('list=search')) {
         return new Response(JSON.stringify({
@@ -135,8 +152,8 @@ assert.equal(wikidotMap.site_map.kind, 'wikidot-sitemap');
 assert.equal(wikidotMap.site_map.total_urls, 4);
 assert.ok(!wikidotMap.results[0].url.includes('component:theme'), 'utility page must sort after content pages');
 
-// 2. Site-scoped CJK short query passes validation (previously rejected sparse-cjk)
-const cjkSite = await callTool('scout', { query: 'site:japan-backrooms-wiki.wikidot.com 危険度5 階層' });
+// 2. Site-scoped CJK short query passes validation; map_site:true includes full map even when CJK doesn't match ASCII slugs
+const cjkSite = await callTool('scout', { query: 'site:japan-backrooms-wiki.wikidot.com 危険度5 階層', map_site: true });
 assert.ok(cjkSite.site_map && cjkSite.site_map.paths.length === 4);
 
 // 3. Site-scoped MediaWiki query returns wiki-api search + allpages site_map
@@ -149,8 +166,16 @@ assert.ok(mwSearch.results.some(r => r.title === 'Stewards'));
 const hub = await callTool('read', { url: 'https://hub.example.org/index', include_links: true, format: 'auto' });
 assert.equal(hub.links.length, 80);
 
-// 5. Fandom MediaWiki HTTP 200 gateway error falls back cleanly to action=opensearch
+// 5. Fandom MediaWiki HTTP 200 gateway error falls back to opensearch, follows apcontinue, dedupes NBSP titles, and omits zero-hit map noise
 const fandomSearch = await callTool('scout', { query: 'site:heroes.fandom.com illusion manipulation' });
 assert.ok(fandomSearch.results.some(r => r.url === 'https://heroes.fandom.com/wiki/Illusion_Manipulation'), 'opensearch fallback recovers Fandom results');
+assert.equal(fandomSearch.site_map.total_urls, 4, 'apcontinue paginated both batches while deduping Arthur\\u00A0Petrelli');
+assert.equal(fandomSearch.site_map.filtered, true);
+assert.ok(!fandomSearch.site_map.paths.includes('/wiki/Coach_Lewis'), 'unrelated zero-hit alphabetical slugs must be excluded when map_site is false');
+
+const fandomFullMap = await callTool('scout', { query: 'site:heroes.fandom.com illusion manipulation', map_site: true });
+assert.equal(fandomFullMap.site_map.filtered, false);
+assert.ok(fandomFullMap.site_map.paths.includes('/wiki/Sylar'), 'apcontinue page 2 included in full site_map');
+assert.equal(fandomFullMap.site_map.paths.length, 4);
 
 console.log('ALL_SITE_DISCOVERY_TESTS_PASSED');
