@@ -48,6 +48,20 @@ const hiToks = buildWeightedQueryTokens('とうきょう めとろ 路線');
 assert.ok(hiToks.weighted.some(t => t.low.includes('とう')), 'Hiragana tokens preserved');
 const preMd = htmlToMarkdown('<pre><code class="language-rust">fn main() { let v: Vec<String> = Vec::new(); }</code></pre>', 'https://example.org');
 assert.ok(preMd.includes('Vec<String>'), 'preformatted generics must not be stripped as HTML tags');
+const wikiHtml = `
+  <div id="toc" class="toc"><h2>Contents</h2><ul><li><a href="#Org">1 Org</a></li></ul></div>
+  <i><div class="hatnote">See <a href="/wiki/YoRHa_(Stage_Play)">YoRHa (Stage Play)</a>.</div></i>
+  <aside class="portable-infobox"><h2 class="pi-title">YoRHa</h2><div class="pi-data"><h3>Type</h3><div>Elite; <span>Force</span></div></div></aside>
+  <p>The <a href="/wiki/Android">androids</a>, deployed in <i>Hiryū </i>and <a href="/wiki/Aji_(K)">aji [K]</a>.<sup class="reference"><a href="#cite_note-1"><span class="cite-bracket">&#91;</span>1<span class="cite-bracket">&#93;</span></a></sup></p>
+  <p><span style="display:none;"><a href="/wiki/2B">2B</a></span><span typeof="mw:File"><a href="/wiki/2B"><img width="25" height="25" src="https://static.wikia.nocookie.net/nier/images/2b.png/revision/latest/scale-to-width-down/25"></a></span><a href="/wiki/2B">2B</a></p>
+`;
+const wikiMd = htmlToMarkdown(wikiHtml, 'https://nier.fandom.com/wiki/YoRHa');
+assert.ok(!wikiMd.includes('## Contents'), 'MediaWiki #toc stripped');
+assert.ok(wikiMd.includes('[YoRHa (Stage Play)](https://nier.fandom.com/wiki/YoRHa_%28Stage_Play%29)'), 'hatnote link + paren escaping preserved');
+assert.ok(wikiMd.indexOf('## YoRHa (Infobox)') < wikiMd.indexOf('deployed in'), 'Infobox kept inline at top rather than appended after references');
+assert.ok(wikiMd.includes('[androids](https://nier.fandom.com/wiki/Android), deployed'), 'no stray space before comma');
+assert.ok(wikiMd.includes('*Hiryū* and [aji \\[K\\]](https://nier.fandom.com/wiki/Aji_%28K%29).[1]'), 'balanced italics, escaped brackets, compact citation ref');
+assert.equal((wikiMd.match(/\[2B\]/g) || []).length, 1, 'display:none duplicate and tiny icon stripped');
 const jaUnspaced = '1927年に日本初の地下鉄が開業した。焼き菓子レシピは関係ない。2004年に東京メトロが発足し9路線を運営する。';
 const jaDistilled = distillFallback('地下鉄 開業 東京メトロ 路線', jaUnspaced, 250);
 assert.ok(jaDistilled.includes('東京メトロ'), 'unspaced Japanese sentences split cleanly');

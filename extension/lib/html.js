@@ -20,15 +20,19 @@ export function decodeEntities(text) {
     .replace(/&([a-zA-Z]+);/g, (raw, name) => Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : raw);
 }
 
+const INLINE_TAG_NAME = 'a|span|b|strong|i|em|u|s|del|strike|code|kbd|sup|sub|small|abbr|cite|time|mark|font|var|samp|q|wbr';
+const INLINE_TAG_RE = new RegExp('<\\/?(?:' + INLINE_TAG_NAME + ')\\b(?:"[^"]*"|\'[^\']*\'|[^>])*>', 'gi');
+
 export function stripTags(html) {
   const raw = String(html || '');
   // No '>' anywhere means no complete tag: skip the scans (a tag-open with no
   // closer makes every start position scan to EOF — O(n²) on hostile input)
   if (raw.indexOf('>') === -1) return collapseWhitespace(raw.replace(/</g, ' '));
-  // Strip tags with quoted attributes first so literal '>' inside attributes
-  // (e.g. MediaWiki Parsoid data-mw='...<ref>...') never ends the tag early.
+  // Strip inline tags to '' so adjacent punctuation stays flush ("word," not
+  // "word ,"); strip block tags with quoted-attr safety to ' '.
   return raw
     .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(INLINE_TAG_RE, '')
     .replace(/<[a-zA-Z!/](?:"[^"]*"|'[^']*'|[^>"'])*>/g, ' ')
     .replace(/<[^>]*>/g, ' ');
 }
@@ -119,15 +123,91 @@ export function extractMetadata(html, baseUrl) {
   return Object.keys(meta).length > 0 ? meta : null;
 }
 
+function encodeMdUrl(url) {
+  return String(url || '').replace(/\(/g, '%28').replace(/\)/g, '%29');
+}
+
+function escapeMdLabel(label) {
+  return String(label || '').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+}
+
+function formatMdLink(label, abs) {
+  const trimmed = String(label || '').trim();
+  if (!trimmed) return '';
+  if (/^!\[/.test(trimmed)) return '[' + trimmed + '](' + encodeMdUrl(abs) + ')';
+  return '[' + escapeMdLabel(trimmed) + '](' + encodeMdUrl(abs) + ')';
+}
+
+function wrapInlineDelim(inner, delim) {
+  const raw = String(inner || '');
+  const m = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+  const core = m ? m[2].trim() : raw.trim();
+  if (!core) return '';
+  return (m ? m[1] : '') + delim + core + delim + (m ? m[3] : '');
+}
+
+function isTinyIconImg(tag, srcAbs, alt) {
+  if (/scale-to-width-down\/(?:[1-8]?\d|90)(?:[?&"']|$)/i.test(srcAbs)) return true;
+  const wM = tag.match(/\bwidth=(?:"(\d+)"|'(\d+)'|(\d+))/i);
+  const hM = tag.match(/\bheight=(?:"(\d+)"|'(\d+)'|(\d+))/i);
+  const w = wM ? Number(wM[1] || wM[2] || wM[3]) : 0;
+  const h = hM ? Number(hM[1] || hM[2] || hM[3]) : 0;
+  if ((w > 0 && w <= 90) || (h > 0 && h <= 90)) return true;
+  if (/\bIcon\b$/i.test(alt) || /\b(?:wds-icon|mw-ui-icon|vector-icon)\b/i.test(tag)) return true;
+  return false;
+}
+
+function stripReferenceSups(html) {
+  return String(html || '').replace(/<sup\b[^>]*class="[^"]*\breference\b[^"]*"[^>]*>([\s\S]*?)<\/sup>/gi, (_, inner) => {
+    const txt = decodeEntities(stripTags(inner)).replace(/\s+/g, ' ').replace(/\[\s*([^\]]+?)\s*\]/g, '[$1]').trim();
+    return txt || '';
+  });
+}
+
+function stripBalancedTagByMarker(html, openRe, tagName) {
+  let out = '';
+  let pos = 0;
+  let m;
+  while ((m = openRe.exec(html)) !== null) {
+    if (m.index < pos) continue;
+    const start = m.index;
+    const contentStart = start + m[0].length;
+    const innerRe = new RegExp('<(\\/)?' + tagName + '\\b[^>]*>', 'gi');
+    innerRe.lastIndex = contentStart;
+    let depth = 1;
+    let t;
+    let end = -1;
+    while ((t = innerRe.exec(html)) !== null) {
+      depth += t[1] ? -1 : 1;
+      if (depth === 0) { end = t.index + t[0].length; break; }
+    }
+    if (end === -1) continue;
+    out += html.slice(pos, start);
+    pos = end;
+    openRe.lastIndex = pos;
+  }
+  return pos === 0 ? html : out + html.slice(pos);
+}
+
 function inlineMarkdown(fragment, baseUrl) {
-  let s = String(fragment || '');
+  let s = stripReferenceSups(fragment);
+  s = s.replace(/<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi, (full) => {
+    const srcM = full.match(/\bsrc=(?:"([^"]*)"|'([^']*)')/i);
+    const src = srcM ? (srcM[1] !== undefined ? srcM[1] : srcM[2]) : '';
+    const abs = src ? absUrl(decodeEntities(src), baseUrl) : '';
+    const altM = full.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
+    const alt = collapseWhitespace(decodeEntities((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '')).replace(/[\[\]]/g, '');
+    if (!/^https?:/i.test(abs) || isTinyIconImg(full, abs, alt)) return '';
+    return full;
+  });
   s = s.replace(/<img\b[^>]*\bsrc=(?:"([^"]*)"|'([^']*)')[^>]*>/gi, (tag, s1, s2) => {
     const src = s1 !== undefined ? s1 : s2;
     const abs = absUrl(decodeEntities(src), baseUrl);
     if (!/^https?:/i.test(abs)) return ' ';
     const altM = tag.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
     const alt = collapseWhitespace(decodeEntities((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '')).replace(/[\[\]]/g, '');
-    return alt ? ' ![' + alt + '](' + abs + ') ' : ' ';
+    if (isTinyIconImg(tag, abs, alt)) return '';
+    return alt ? ' ![' + alt + '](' + encodeMdUrl(abs) + ') ' : ' ';
   });
   s = s.replace(/<img\b[^>]*>/gi, ' ');
   s = s.replace(/<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_, h1, h2, text) => {
@@ -135,14 +215,16 @@ function inlineMarkdown(fragment, baseUrl) {
     const label = collapseWhitespace(decodeEntities(stripTags(text)));
     if (!label) return '';
     const abs = absUrl(decodeEntities(href), baseUrl);
-    return /^https?:/i.test(abs) ? '[' + label + '](' + abs + ')' : label;
+    return /^https?:/i.test(abs) ? formatMdLink(label, abs) : label;
   });
-  s = s.replace(/<(?:b|strong)\b[^>]*>([\s\S]*?)<\/(?:b|strong)>/gi, '**$1**');
-  s = s.replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, '*$1*');
-  s = s.replace(/<(?:del|s|strike)\b[^>]*>([\s\S]*?)<\/(?:del|s|strike)>/gi, '~~$1~~');
-  s = s.replace(/<(?:code|kbd)\b[^>]*>([\s\S]*?)<\/(?:code|kbd)>/gi, '`$1`');
+  s = s.replace(/<(?:b|strong)\b[^>]*>([\s\S]*?)<\/(?:b|strong)>/gi, (_, inner) => wrapInlineDelim(inner, '**'));
+  s = s.replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, (_, inner) => wrapInlineDelim(inner, '*'));
+  s = s.replace(/<(?:del|s|strike)\b[^>]*>([\s\S]*?)<\/(?:del|s|strike)>/gi, (_, inner) => wrapInlineDelim(inner, '~~'));
+  s = s.replace(/<(?:code|kbd)\b[^>]*>([\s\S]*?)<\/(?:code|kbd)>/gi, (_, inner) => wrapInlineDelim(inner, '`'));
   s = s.replace(/<br\b[^>]*>/gi, ' ');
-  return collapseWhitespace(decodeEntities(stripTags(s)));
+  return collapseWhitespace(decodeEntities(stripTags(s)))
+    .replace(/ +([,.;:!?](?:\s|$))/g, '$1')
+    .replace(/\*{4,}/g, '**');
 }
 
 function tableToMarkdown(inner, baseUrl) {
@@ -206,33 +288,29 @@ function convertInfoboxes(html, baseUrl, collected) {
   return html.replace(/<aside\b[^>]*portable-infobox[^>]*>([\s\S]*?)<\/aside>/gi, (_, inner) => {
     const lines = [];
     const title = inlineMarkdown((inner.match(/<(?:h1|h2)\b[^>]*>([\s\S]*?)<\/(?:h1|h2)>/i) || [])[1] || '', baseUrl);
-    if (title) lines.push('**' + title + '**', '');
+    if (title) lines.push('## ' + title + ' (Infobox)', '');
     const img = inner.match(/<img\b[^>]*\bsrc=(?:"([^"]*)"|'([^']*)')[^>]*>/i);
     if (img) {
       const srcVal = img[1] !== undefined ? img[1] : img[2];
       const alt = ((img[0].match(/\balt=(?:"([^"]*)"|'([^']*)')/i) || [])[1] || '').replace(/[\[\]]/g, '');
       const src = absUrl(decodeEntities(srcVal), baseUrl);
-      if (/^https?:/i.test(src)) lines.push('![' + alt + '](' + src + ')', '');
+      if (/^https?:/i.test(src)) lines.push('![' + alt + '](' + encodeMdUrl(src) + ')', '');
     }
     const rows = [];
     const dataRe = /<div\b[^>]*pi-data\b[^>]*>\s*<h3\b[^>]*>([\s\S]*?)<\/h3>\s*<div\b[^>]*>([\s\S]*?)<\/div>/gi;
     let d;
     while ((d = dataRe.exec(inner)) !== null) {
-      rows.push([
-        inlineMarkdown(d[1], baseUrl).replace(/\|/g, '\\|'),
-        inlineMarkdown(d[2], baseUrl).replace(/\|/g, '\\|')
-      ]);
+      const field = inlineMarkdown(d[1], baseUrl).replace(/\|/g, '\\|');
+      const valHtml = d[2].replace(/<\/(?:li|p|div)>/gi, '; ').replace(/<br\b[^>]*>/gi, '; ');
+      const val = inlineMarkdown(valHtml, baseUrl).replace(/(?:;\s*)+$/g, '').replace(/\s*;\s*/g, '; ').replace(/\|/g, '\\|');
+      rows.push([field, val]);
     }
     if (rows.length) {
       lines.push('| Field | Value |', '| --- | --- |');
       for (const r of rows) lines.push('| ' + r[0] + ' | ' + r[1] + ' |');
     }
     const block = lines.join('\n');
-    if (Array.isArray(collected)) {
-      if (block) collected.push(block);
-      return '\n';
-    }
-    return block;
+    return block ? '\n' + block + '\n' : '\n';
   });
 }
 
@@ -245,6 +323,10 @@ export function htmlToMarkdown(html, baseUrl) {
     // crafted unclosed-span HTML
     .replace(/<span\b[^>]*class="[^"]*mw-editsection[^"]*"[^>]*>[\s\S]*?<\/span>/gi, ' ')
     .replace(/<a\b[^>]*\b(?:veaction=edit|action=edit(?:&amp;|&)section=)[^>]*>[\s\S]*?<\/a>/gi, ' ');
+  t = stripBalancedTagByMarker(t, /<div\b[^>]*(?:\bid=["']toc["']|\bclass=["'][^"']*\btoc\b[^"']*["'])[^>]*>/gi, 'div');
+  t = stripBalancedTagByMarker(t, /<span\b[^>]*style=["'][^"']*display\s*:\s*none[^"']*["'][^>]*>/gi, 'span');
+  t = stripBalancedTagByMarker(t, /<div\b[^>]*style=["'][^"']*display\s*:\s*none[^"']*["'][^>]*>/gi, 'div');
+  t = stripReferenceSups(t);
   t = t.replace(/<math\b[\s\S]*?<\/math>/gi, (mathEl) => {
     let tex = '';
     const dmw = mathEl.match(/data-mw='([^']*)'/i);
@@ -275,8 +357,7 @@ export function htmlToMarkdown(html, baseUrl) {
     if (/\b(?:wds-icon|mw-ui-icon|vector-icon)\b/i.test(svg)) return ' ';
     return '\n```svg\n' + svg.replace(/\s+/g, ' ') + '\n```\n';
   });
-  const infoboxes = [];
-  t = convertInfoboxes(t, baseUrl, infoboxes);
+  t = convertInfoboxes(t, baseUrl);
   t = convertTables(t, baseUrl);
   const codeBlocks = [];
   t = t.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, code) => {
@@ -295,13 +376,31 @@ export function htmlToMarkdown(html, baseUrl) {
   t = t.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lvl, txt) => {
     return '\n' + '#'.repeat(Number(lvl)) + ' ' + inlineMarkdown(txt, baseUrl) + '\n';
   });
+  t = t.replace(/<div\b[^>]*class="[^"]*\bhatnote\b[^"]*"[^>]*>([\s\S]*?)<\/div>/gi, (_, note) => {
+    const line = inlineMarkdown(note, baseUrl);
+    return line ? '\n_' + line + '_\n' : '\n';
+  });
+  t = t.replace(/<dt\b[^>]*>([\s\S]*?)<\/dt>/gi, (_, dt) => {
+    const d = inlineMarkdown(dt, baseUrl);
+    return d ? '\n**' + d + '**\n' : '\n';
+  });
+  t = t.replace(/<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi, (full) => {
+    const srcM = full.match(/\bsrc=(?:"([^"]*)"|'([^']*)')/i);
+    const src = srcM ? (srcM[1] !== undefined ? srcM[1] : srcM[2]) : '';
+    const abs = src ? absUrl(decodeEntities(src), baseUrl) : '';
+    const altM = full.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
+    const alt = ((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '').replace(/[\[\]]/g, '');
+    if (!/^https?:/i.test(abs) || isTinyIconImg(full, abs, alt)) return '';
+    return full;
+  });
   t = t.replace(/<img\b[^>]*\bsrc=(?:"([^"]*)"|'([^']*)')[^>]*>/gi, (tag, s1, s2) => {
     const src = s1 !== undefined ? s1 : s2;
     const abs = absUrl(decodeEntities(src), baseUrl);
     if (!/^https?:/i.test(abs)) return ' ';
     const altM = tag.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
     const alt = ((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '').replace(/[\[\]]/g, '');
-    return '![' + alt + '](' + abs + ')';
+    if (isTinyIconImg(tag, abs, alt)) return '';
+    return '![' + alt + '](' + encodeMdUrl(abs) + ')';
   });
   t = t.replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, q) => {
     return '\n> ' + inlineMarkdown(q, baseUrl).replace(/\n/g, '\n> ') + '\n';
@@ -311,28 +410,38 @@ export function htmlToMarkdown(html, baseUrl) {
   const itemToMdLines = (item) => {
     // like inlineMarkdown but newline-preserving so nested/converted list
     // content keeps its structure
-    let s = String(item || '');
+    let s = stripReferenceSups(item);
+    s = s.replace(/<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi, (full) => {
+      const srcM = full.match(/\bsrc=(?:"([^"]*)"|'([^']*)')/i);
+      const src = srcM ? (srcM[1] !== undefined ? srcM[1] : srcM[2]) : '';
+      const abs = src ? absUrl(decodeEntities(src), baseUrl) : '';
+      const altM = full.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
+      const alt = collapseWhitespace(decodeEntities((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '')).replace(/[\[\]]/g, '');
+      if (!/^https?:/i.test(abs) || isTinyIconImg(full, abs, alt)) return '';
+      return full;
+    });
     s = s.replace(/<img\b[^>]*\bsrc=(?:"([^"]*)"|'([^']*)')[^>]*>/gi, (tag, s1, s2) => {
       const src = s1 !== undefined ? s1 : s2;
       const abs = absUrl(decodeEntities(src), baseUrl);
       if (!/^https?:/i.test(abs)) return ' ';
       const altM = tag.match(/\balt=(?:"([^"]*)"|'([^']*)')/i);
       const alt = collapseWhitespace(decodeEntities((altM && (altM[1] !== undefined ? altM[1] : altM[2])) || '')).replace(/[\[\]]/g, '');
-      return alt ? ' ![' + alt + '](' + abs + ') ' : ' ';
+      if (isTinyIconImg(tag, abs, alt)) return '';
+      return alt ? ' ![' + alt + '](' + encodeMdUrl(abs) + ') ' : ' ';
     });
     s = s.replace(/<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_, h1, h2, text) => {
       const href = h1 !== undefined ? h1 : h2;
       const label = collapseWhitespace(decodeEntities(stripTags(text)));
       if (!label) return '';
       const abs = absUrl(decodeEntities(href), baseUrl);
-      return /^https?:/i.test(abs) ? '[' + label + '](' + abs + ')' : label;
+      return /^https?:/i.test(abs) ? formatMdLink(label, abs) : label;
     });
-    s = s.replace(/<(?:b|strong)\b[^>]*>([\s\S]*?)<\/(?:b|strong)>/gi, '**$1**');
-    s = s.replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, '*$1*');
-    s = s.replace(/<(?:code|kbd)\b[^>]*>([\s\S]*?)<\/(?:code|kbd)>/gi, '`$1`');
+    s = s.replace(/<(?:b|strong)\b[^>]*>([\s\S]*?)<\/(?:b|strong)>/gi, (_, inner) => wrapInlineDelim(inner, '**'));
+    s = s.replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, (_, inner) => wrapInlineDelim(inner, '*'));
+    s = s.replace(/<(?:code|kbd)\b[^>]*>([\s\S]*?)<\/(?:code|kbd)>/gi, (_, inner) => wrapInlineDelim(inner, '`'));
     s = s.replace(/<br\b[^>]*>/gi, '\n');
     s = decodeEntities(stripTags(s));
-    return s.replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n').trim();
+    return s.replace(/[ \t]+/g, ' ').replace(/ +([,.;:!?](?:\s|$))/g, '$1').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n').trim();
   };
   const renderList = (tag, inner) => {
     // split top-level <li> items by depth so nested lists stay inside their item
@@ -379,20 +488,48 @@ export function htmlToMarkdown(html, baseUrl) {
     return p ? '\n' + p + '\n' : '\n';
   });
   t = t.replace(/<\/(?:p|div|section|article|h[1-6]|dl|dd|dt|ul|ol|table|tr|figure|figcaption|aside|main|header)>/gi, '\n');
+  t = t.replace(/<a\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi, (_, h1, h2, text) => {
+    const href = h1 !== undefined ? h1 : h2;
+    const label = collapseWhitespace(decodeEntities(stripTags(text)));
+    if (!label) return '';
+    const abs = absUrl(decodeEntities(href), baseUrl);
+    return /^https?:/i.test(abs) ? formatMdLink(label, abs) : label;
+  });
   const decoded = decodeEntities(stripTags(t));
-  const lines = decoded.split('\n').map(l => {
+  const rawLines = decoded.split('\n').map(l => {
     const m = l.match(/^([ \t]*)(.*)$/);
-    const body = (m ? m[2] : l).replace(/[ \t]+/g, ' ').trimEnd();
+    const body = (m ? m[2] : l)
+      .replace(/[ \t]+/g, ' ')
+      .replace(/ +([,.;:!?](?:\s|$))/g, '$1')
+      .trimEnd();
     if (!body) return '';
     if (m && m[1] && /^(?:[-*]|\d+\.)\s/.test(body)) return m[1].slice(0, 8) + body;
     return body;
   });
+  // Drop redundant plain caption lines directly matching the previous image alt text.
+  const lines = [];
+  let prevImgAlt = '';
+  for (const ln of rawLines) {
+    if (!ln) {
+      lines.push('');
+      continue;
+    }
+    const imgM = ln.match(/^!\[([^\]]*)\]\([^)]+\)$/);
+    if (imgM) {
+      prevImgAlt = collapseWhitespace(imgM[1]);
+      lines.push(ln);
+      continue;
+    }
+    if (prevImgAlt && collapseWhitespace(ln.replace(/^_Caption:\s*|_+$/g, '')) === prevImgAlt) {
+      prevImgAlt = '';
+      continue;
+    }
+    prevImgAlt = '';
+    lines.push(ln);
+  }
   let out = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   if (codeBlocks.length > 0) {
     out = out.replace(/\uE000SE_CB_(\d+)\uE000/g, (_, idx) => codeBlocks[Number(idx)] || '');
-  }
-  if (infoboxes.length > 0) {
-    out = (out ? out + '\n\n' : '') + '## Infobox\n\n' + infoboxes.join('\n\n');
   }
   return out;
 }
