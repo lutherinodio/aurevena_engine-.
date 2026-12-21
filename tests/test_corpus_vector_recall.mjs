@@ -33,6 +33,7 @@ const sandbox = {
       const vectors = payload.texts.map(t => {
         if (/never leave|everything is provided|hotel|stay forever|trapped/i.test(t)) return unitVec(10);
         if (/rust|ownership|borrow/i.test(t)) return unitVec(20);
+        if (/python/i.test(t)) return unitVec(25);
         return unitVec(30);
       });
       return new Response(JSON.stringify({ ok: true, vectors }), {
@@ -146,5 +147,25 @@ storageData['pages|idx'].list.push({
 });
 await callTool('scout', { query: 'borrow checker safety', engines: ['bing-rss'] });
 assert.ok(Array.isArray(storageData['pages|vecs']['https://legacy.example.org/rust-book']), 'legacy entry backfilled');
+
+// 4. Off-domain Python query must NOT pull heroes.fandom.com or Sanctuary via generic/stopword local-pages matches
+storageData['pages|idx'].list.push({
+  u: 'https://heroes.fandom.com/wiki/A2_Page',
+  title: 'A2 Page | Heroes Wiki',
+  host: 'heroes.fandom.com',
+  chars: 1200,
+  date: Date.now() - 500,
+  excerpt: 'Character list with type and class history from Heroes Wiki.'
+});
+const pyRes = await callTool('scout', { query: 'python list class type with from', engines: ['bing-rss'] });
+assert.ok(!pyRes.results.some(r => r.source_engine === 'local-pages'), 'off-domain pages must not be injected via generic local-pages token matches');
+
+// 5. Cached scout hit resets elapsed_ms to the fresh cache lookup duration instead of stale uncached elapsed_ms
+const cKey = Object.keys(storageData).find(k => k.startsWith('se|q') && storageData[k] && storageData[k].value && storageData[k].value.query === 'python list class type with from');
+assert.ok(cKey, 'cached query entry stored');
+storageData[cKey].value.elapsed_ms = 4026;
+const cachedPyRes = await callTool('scout', { query: 'python list class type with from', engines: ['bing-rss'] });
+assert.equal(cachedPyRes.cached, true);
+assert.ok(cachedPyRes.elapsed_ms < 500, 'cached scout elapsed_ms must reflect lookup time, not stale 4026ms (got ' + cachedPyRes.elapsed_ms + ')');
 
 console.log('ALL_CORPUS_VECTOR_RECALL_TESTS_PASSED');

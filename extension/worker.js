@@ -42,6 +42,7 @@ import {
   registrableDomain,
   shannonEntropy,
   stripSearchOperators,
+  tokenMatchesText,
   validateSearchQuery,
   verifyRedirects
 } from './lib/query-guard.js';
@@ -427,6 +428,7 @@ export async function executeSearch(args, validatedQuery) {
     + '|' + (args && Array.isArray(args.engines) ? args.engines.map(x => String(x).toLowerCase()).sort().join(',') : '')
     + '|' + (args && Array.isArray(args.exclude_engines) ? args.exclude_engines.map(x => String(x).toLowerCase()).sort().join(',') : '');
 
+  const cacheCheckStartedAt = Date.now();
   const cached = await cacheGet(cacheKey);
   if (cached) {
     // trust labels land after a response was cached; re-stamp so cached hits honor them
@@ -438,7 +440,10 @@ export async function executeSearch(args, validatedQuery) {
         cached.results = cached.results.slice().sort((a, b) => ((a.flags && a.flags.length) ? 1 : 0) - ((b.flags && b.flags.length) ? 1 : 0));
       }
     }
-    return Object.assign({ cached: true }, cached);
+    return Object.assign({}, cached, {
+      cached: true,
+      elapsed_ms: Math.max(0, Date.now() - cacheCheckStartedAt)
+    });
   }
 
   const errors = [];
@@ -714,7 +719,7 @@ export async function executeSearch(args, validatedQuery) {
       const unflaggedIdx = [];
       const texts = [];
       for (let i = 0; i < results.length && unflaggedIdx.length < 16; i++) {
-        if (!(Array.isArray(results[i].flags) && results[i].flags.length > 0) && results[i].source_engine !== 'local-pages') {
+        if (!(Array.isArray(results[i].flags) && results[i].flags.length > 0)) {
           unflaggedIdx.push(i);
           texts.push((results[i].title || '') + '. ' + (results[i].snippet || ''));
         }
@@ -752,7 +757,7 @@ export async function executeSearch(args, validatedQuery) {
     }
     const staleHit = await cachePeek(cacheKey);
     if (staleHit) {
-      return Object.assign({ cached: true, stale: true, elapsed_ms: elapsedMs }, staleHit.value);
+      return Object.assign({}, staleHit.value, { cached: true, stale: true, elapsed_ms: elapsedMs });
     }
     const stripped = query.replace(/["]+/g, ' ').replace(/(^|\s)'+|'+(\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
     if (!args._retried && stripped.length >= 2 && stripped !== query) {
@@ -787,6 +792,9 @@ export async function executeSearch(args, validatedQuery) {
     throw new Error('search failed on all engines: ' + (errors.length ? errors.join(' | ') : '0 results'));
   }
 
+  if (results.length > maxResults) {
+    results = results.slice(0, maxResults);
+  }
   cleanOutputResults(results);
   const value = {
     query: query,
@@ -1316,28 +1324,23 @@ async function backfillCorpusVectors(idx, vecMap, expectedDim) {
   return vecMap;
 }
 
+const LOCAL_STOP_WORDS = new Set([
+  'with', 'from', 'that', 'this', 'have', 'were', 'will', 'been', 'what', 'when',
+  'where', 'which', 'while', 'does', 'done', 'into', 'over', 'also', 'only', 'just',
+  'some', 'such', 'more', 'most', 'very', 'much', 'many', 'even', 'both', 'each',
+  'here', 'there', 'their', 'your', 'they', 'them', 'than', 'then', 'about', 'after',
+  'before', 'under', 'between', 'through', 'against', 'page', 'wiki', 'site',
+  'notes', 'info', 'overview', 'example', 'examples'
+]);
+
 async function findLocalPages(query, siteFilter) {
-  // script-aware tokens: Latin words need >=4 chars; CJK runs become sliding
-  // bigrams — Japanese morphology (suffixes, kana/kanji variants) breaks whole-
-  // run substring matching, while bigrams match by construction
   const cleanQ = stripSearchOperators(query) || query;
-  const rawToks = (cleanQ.toLowerCase().match(/[a-z0-9]{4,}|[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]+/g) || []);
-  const uniq = [];
-  const seenTok = new Set();
-  for (const raw of rawToks) {
-    if (/^[a-z0-9]+$/.test(raw)) {
-      if (!seenTok.has(raw)) { seenTok.add(raw); uniq.push(raw); }
-      continue;
-    }
-    if (raw.length <= 3) {
-      if (!seenTok.has(raw)) { seenTok.add(raw); uniq.push(raw); }
-      continue;
-    }
-    for (let i = 0; i + 2 <= raw.length && uniq.length < 24; i++) {
-      const bg = raw.slice(i, i + 2);
-      if (!seenTok.has(bg)) { seenTok.add(bg); uniq.push(bg); }
-    }
-  }
+  const { weighted } = buildWeightedQueryTokens(cleanQ);
+  const substToks = weighted.filter(t => t.low && !FILLER_WORDS.has(t.low) && !LOCAL_STOP_WORDS.has(t.low)
+    && (t.low.length >= 3 || /\d/.test(t.low) || /[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(t.low)));
+  const totalTokWeight = substToks.reduce((s, t) => s + t.w, 0);
+  const anchorToks = substToks.filter(t => t.low.length >= 5 || t.w >= 1.2);
+
   const obj = await chrome.storage.local.get([PAGES_STORE, PAGES_VEC_STORE]);
   const allIdx = obj && obj[PAGES_STORE] && Array.isArray(obj[PAGES_STORE].list) ? obj[PAGES_STORE].list : [];
   if (allIdx.length === 0) return [];
@@ -1364,20 +1367,34 @@ async function findLocalPages(query, siteFilter) {
 
   const scored = [];
   for (const meta of idx) {
-    const hay = (meta.title + ' ' + meta.excerpt).toLowerCase();
-    const hits = uniq.length > 0 ? uniq.filter(t => hay.includes(t)).length : 0;
-    const lexOk = uniq.length >= 2 && hits >= Math.min(2, uniq.length);
+    const plainExcerpt = String(meta.excerpt || '').replace(/\[([^\]]*)\]\([^)]+\)/g, '$1');
+    const hay = (String(meta.title || '') + ' ' + plainExcerpt).toLowerCase();
+    let hits = 0;
+    let hitWeight = 0;
+    for (const t of substToks) {
+      if (tokenMatchesText(hay, t.low)) {
+        hits++;
+        hitWeight += t.w;
+      }
+    }
+    const lexCov = totalTokWeight > 0 ? (hitWeight / totalTokWeight) : 0;
+    const anchorOk = anchorToks.length === 0 || anchorToks.some(t => tokenMatchesText(hay, t.low));
+    const lexOk = substToks.length > 0 && hits >= Math.min(2, substToks.length) && lexCov >= 0.6 && anchorOk;
+
     let semSim = 0;
-    if (qVec && Array.isArray(vecMap[meta.u])) {
+    let hasVecs = false;
+    if (qVec && Array.isArray(vecMap[meta.u]) && vecMap[meta.u].length > 0) {
+      hasVecs = true;
       for (const pv of vecMap[meta.u]) {
         const s = cosineDot(qVec, pv);
         if (s > semSim) semSim = s;
       }
     }
     const semOk = semSim >= CORPUS_VEC_MIN_SIM;
-    if (lexOk || semOk) {
-      const lexFrac = uniq.length > 0 ? hits / uniq.length : 0;
-      const combined = (semOk ? semSim * 2.0 : 0) + (lexOk ? lexFrac : 0);
+    // Reject keyword collisions when MiniLM embeddings explicitly mark the page off-topic.
+    const lexAllowed = lexOk && (!hasVecs || semSim >= 0.22);
+    if (lexAllowed || semOk) {
+      const combined = (semOk ? semSim * 2.0 : 0) + (lexAllowed ? lexCov : 0);
       scored.push({ meta: meta, score: combined });
     }
   }

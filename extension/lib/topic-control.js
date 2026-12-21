@@ -113,7 +113,6 @@ export async function demoteOffTopicResults(results, query) {
   const idxs = [];
   const texts = [];
   for (let i = 0; i < results.length && idxs.length < 20; i++) {
-    if (results[i].source_engine === 'local-pages') continue;
     idxs.push(i);
     texts.push(((results[i].title || '') + '. ' + (results[i].snippet || '')).slice(0, 500));
   }
