@@ -12,8 +12,8 @@ import { recordEngineStat } from './telemetry.js';
 
 // All engines are keyless: public APIs (wikipedia/europepmc/hacker-news/
 // stackexchange/google-news/bing-rss) plus tab-based search (ddg,
-// brave/google on explicit request). No API-key machinery.
-export const KNOWN_ENGINES = ['brave', 'ddg', 'google', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
+// brave/google/reddit/quora on explicit request). No API-key machinery.
+export const KNOWN_ENGINES = ['brave', 'ddg', 'google', 'reddit', 'quora', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
 
 export function pushResult(list, seen, item, maxResults) {
   if (!item || typeof item.title !== 'string' || typeof item.url !== 'string') return false;
@@ -52,7 +52,7 @@ export function pushResult(list, seen, item, maxResults) {
 export function rrfMerge(lists, maxResults, customWeights) {
   const WEIGHTS = Object.assign({
     brave: 1, ddg: 1, google: 1, 'bing-rss': 1, 'wiki-api': 1.15, sitemap: 1.0,
-    europepmc: 0.75, wikipedia: 0.5, 'hacker-news': 0.5, stackexchange: 0.5, 'google-news': 0.5
+    reddit: 0.85, quora: 0.75, europepmc: 0.75, wikipedia: 0.5, 'hacker-news': 0.5, stackexchange: 0.5, 'google-news': 0.5
   }, customWeights || {});
   const scores = new Map();
   const best = new Map();
@@ -774,6 +774,83 @@ async function _searchGoogleTab(query, maxResults, lang, freshness) {
 
 export function searchGoogleBrowser(query, maxResults, lang, freshness) {
   return serializeByHost('google.com', () => _searchGoogleTab(query, maxResults, lang, freshness), 0);
+}
+
+const REDDIT_NOISE_PATH_RE = /^\/(?:login|register|account|policies|prefs|privacy|user\/[^/]+\/(?:saved|hidden|upvoted|downvoted)|submit)\b/i;
+
+export async function searchRedditBrowser(query, maxResults, lang, freshness) {
+  const cleanTerms = String(query || '').replace(/(?:^|\s)site:[^\s]+/gi, ' ').replace(/\s+/g, ' ').trim();
+  let scope = 'site:reddit.com';
+  let qTerms = cleanTerms;
+  const subM = cleanTerms.match(/(?:^|\s)r\/([A-Za-z0-9_]{2,32})(?:\s|$)/i);
+  if (subM) {
+    scope = 'site:reddit.com/r/' + subM[1];
+    qTerms = cleanTerms.replace(subM[0], ' ').replace(/\s+/g, ' ').trim();
+  }
+  const scopedQuery = (scope + (qTerms ? ' ' + qTerms : '')).trim();
+  const poolCap = Math.min(Math.max(maxResults * 2, 12), 24);
+  const raw = await searchDuckDuckGoBrowser(scopedQuery, poolCap, lang, false, freshness);
+  const list = [];
+  const seen = new Set();
+  for (const r of raw) {
+    if (!r || typeof r.url !== 'string') continue;
+    let u;
+    try { u = new URL(r.url); } catch (e) { continue; }
+    if (!/(?:^|\.)reddit\.com$/i.test(u.hostname)) continue;
+    if (u.pathname === '/' || REDDIT_NOISE_PATH_RE.test(u.pathname)) continue;
+    if (pushResult(list, seen, Object.assign({}, r, { source_engine: 'reddit' }), maxResults)) break;
+  }
+  if (list.length === 0) throw new Error('reddit: 0 results');
+  return list;
+}
+
+const QUORA_UTILITY_PATH_RE = /^\/(?:about|press|careers|contact|terms|privacy|help|profile|topic|_|ad|login|signup|sitemap|q|space)(?:\/|$)/i;
+const QUORA_QUESTION_LEAD_RE = /^(?:What|Why|How|When|Where|Who|Which|Is|Are|Can|Do|Does|Did|Should|Will|Could|Would|Has|Have)\b/i;
+const QUORA_BOILERPLATE_RE = /^(?:We would like to show you a description here|Try refreshing the page)/i;
+
+function quoraTitleFromSlug(pathname) {
+  const seg = String(pathname || '').replace(/^\/+|\/+$/g, '').split('/')[0] || '';
+  if (!seg || seg.length < 4) return '';
+  let text = seg.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  if (QUORA_QUESTION_LEAD_RE.test(text) && !text.endsWith('?')) text += '?';
+  return text;
+}
+
+export async function searchQuoraBrowser(query, maxResults, lang, freshness) {
+  const cleanTerms = String(query || '').replace(/(?:^|\s)site:[^\s]+/gi, ' ').replace(/\s+/g, ' ').trim();
+  const termWords = new Set(cleanTerms.toLowerCase().split(/\s+/).filter(Boolean));
+  const excl = ['about', 'languages', 'press', 'privacy', 'terms', 'careers']
+    .filter(w => !termWords.has(w))
+    .map(w => '-' + w);
+  const scopedQuery = ('site:www.quora.com ' + cleanTerms + (excl.length ? ' ' + excl.join(' ') : '')).trim();
+  const poolCap = Math.min(Math.max(maxResults * 2, 16), 24);
+  const raw = await searchDuckDuckGoBrowser(scopedQuery, poolCap, lang, false, freshness);
+  const baseLang = String(lang || 'en').toLowerCase().split(/[-_]/)[0];
+  const list = [];
+  const seen = new Set();
+  for (const r of raw) {
+    if (!r || typeof r.url !== 'string') continue;
+    let u;
+    try { u = new URL(r.url); } catch (e) { continue; }
+    const h = u.hostname.toLowerCase();
+    if (!/(?:^|\.)quora\.com$/i.test(h)) continue;
+    if (baseLang === 'en' && h !== 'www.quora.com' && h !== 'quora.com' && h !== 'uk.quora.com') continue;
+    if (u.pathname === '/' || QUORA_UTILITY_PATH_RE.test(u.pathname)) continue;
+    u.searchParams.delete('share');
+    const cleanUrl = u.href;
+    let title = String(r.title || '').trim();
+    if (!title || /^Quora(?:\s*[-|—]\s*A place to share knowledge.*)?$/i.test(title)) {
+      title = quoraTitleFromSlug(u.pathname) || title || 'Quora';
+    }
+    let snippet = String(r.snippet || '').trim();
+    if (QUORA_BOILERPLATE_RE.test(snippet)) {
+      snippet = '[Quora Q&A — read URL for answers]';
+    }
+    if (pushResult(list, seen, Object.assign({}, r, { title, url: cleanUrl, snippet, source_engine: 'quora' }), maxResults)) break;
+  }
+  if (list.length === 0) throw new Error('quora: 0 results');
+  return list;
 }
 
 export async function searchHackerNews(query, maxResults) {

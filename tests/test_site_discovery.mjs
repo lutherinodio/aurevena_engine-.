@@ -9,6 +9,7 @@ const extDir = process.env.SE_EXT_DIR || path.resolve(path.dirname(fileURLToPath
 const storageData = {};
 const tabUrls = {};
 let lastGoogleTabUrl = '';
+let lastDdgTabUrl = '';
 let messageHandler = null;
 
 const sandbox = {
@@ -157,6 +158,12 @@ const sandbox = {
           tabUrls[77] = lastGoogleTabUrl;
           return { id: 77, status: 'complete', url: lastGoogleTabUrl, title: 'Google Search' };
         }
+        if ((String(url).startsWith('https://duckduckgo.com/') || String(url).startsWith('https://lite.duckduckgo.com/'))
+            && (String(url).includes('reddit.com') || String(url).includes('quora.com'))) {
+          lastDdgTabUrl = String(url);
+          tabUrls[88] = lastDdgTabUrl;
+          return { id: 88, status: 'complete', url: lastDdgTabUrl, title: 'DuckDuckGo' };
+        }
         throw new Error('no tab');
       },
       get: async (id) => tabUrls[id] ? { id, status: 'complete', url: tabUrls[id], title: 'Google Search' } : null,
@@ -165,6 +172,32 @@ const sandbox = {
     scripting: {
       executeScript: async ({ target }) => {
         const tabUrl = tabUrls[target && target.tabId] || '';
+        if (target && target.tabId === 88) {
+          if (tabUrl.includes('reddit.com')) {
+            return [{
+              result: {
+                pageTitle: 'Reddit Search at DuckDuckGo',
+                results: [
+                  { title: 'Asyncio tips : r/Python - Reddit', url: 'https://www.reddit.com/r/Python/comments/abc123/asyncio_tips/', snippet: 'Coroutines, tasks, and event loop patterns for Python asyncio.' },
+                  { title: 'Reddit Login', url: 'https://www.reddit.com/login', snippet: 'Sign in to Reddit.' },
+                  { title: 'Unrelated site', url: 'https://example.org/noise', snippet: 'Should be filtered out.' }
+                ]
+              }
+            }];
+          }
+          if (tabUrl.includes('quora.com')) {
+            return [{
+              result: {
+                pageTitle: 'Quora Search at DuckDuckGo',
+                results: [
+                  { title: 'Quora - A place to share knowledge and better understand the world', url: 'https://www.quora.com/?share=1', snippet: 'Root homepage junk.' },
+                  { title: 'Languages - Quora', url: 'https://www.quora.com/about/languages?share=1', snippet: 'Try refreshing the page, or try again later.' },
+                  { title: 'Quora', url: 'https://www.quora.com/Why-is-Python-asyncio-fast?share=1', snippet: 'We would like to show you a description here but the site won\'t allow us.' }
+                ]
+              }
+            }];
+          }
+        }
         if (tabUrl.includes('captcha-sorry')) {
           return [{ result: { challenge: true, pageTitle: 'https://www.google.com/sorry/index', results: [] } }];
         }
@@ -305,5 +338,33 @@ assert.ok(esFandom.text.includes('antagonista principal'));
 const wikiGg = await callTool('read', { url: 'https://terraria.wiki.gg/wiki/Zenith', format: 'auto' });
 assert.equal(wikiGg.source, 'mediawiki-markdown');
 assert.ok(wikiGg.text.includes('post-Moon Lord'));
+
+// 8. Explicit Reddit and Quora engines filter noise, map r/<subreddit>, strip ?share=1, rescue Quora titles, and scope local-pages by platform
+storageData['pages|idx'] = {
+  list: [{
+    u: 'https://www.quora.com/What-is-the-true-use-of-asyncio-in-Python',
+    title: 'What is the true use of asyncio in Python? - Quora',
+    host: 'quora.com',
+    chars: 1200,
+    date: Date.now(),
+    excerpt: 'Python asyncio patterns coroutines event loop.'
+  }]
+};
+const redditRes = await callTool('scout', { query: 'r/Python asyncio patterns', engines: ['reddit'] });
+assert.equal(redditRes.engine, 'reddit');
+assert.ok(decodeURIComponent(lastDdgTabUrl).includes('site:reddit.com/r/Python'), 'maps r/<subreddit> into site:reddit.com/r/Python scope');
+assert.equal(redditRes.results.length, 1, 'drops /login, non-reddit noise, and off-platform local-pages');
+assert.equal(redditRes.results[0].url, 'https://www.reddit.com/r/Python/comments/abc123/asyncio_tips/');
+assert.equal(redditRes.results[0].source_engine, 'reddit');
+
+const quoraRes = await callTool('scout', { query: 'python asyncio fast', engines: ['quora'] });
+assert.equal(quoraRes.engine, 'quora');
+assert.ok(quoraRes.results.some(r => r.source_engine === 'local-pages' && r.url.includes('quora.com/')), 'allows same-platform local-pages hit');
+const quoraWebHit = quoraRes.results.find(r => r.source_engine === 'quora');
+assert.ok(quoraWebHit, 'quora engine returns live hit while dropping root and /about/languages noise');
+assert.equal(quoraWebHit.url, 'https://www.quora.com/Why-is-Python-asyncio-fast');
+assert.equal(quoraWebHit.title, 'Why is Python asyncio fast?');
+assert.ok(quoraWebHit.snippet.includes('Quora Q&A'));
+assert.ok(!quoraRes.results.some(r => /about\/languages|\?share=1$/i.test(r.url)));
 
 console.log('ALL_SITE_DISCOVERY_TESTS_PASSED');

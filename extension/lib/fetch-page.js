@@ -624,6 +624,9 @@ export function detectBotGate(resp, body) {
   if (/captcha/i.test(h('x-amzn-waf-action'))) {
     return 'AWS WAF CAPTCHA';
   }
+  if (/You['’]?ve been blocked by network security/i.test(body)) {
+    return 'Reddit network security gate';
+  }
   return '';
 }
 

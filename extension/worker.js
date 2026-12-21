@@ -70,6 +70,8 @@ import {
   searchGoogleNews,
   searchHackerNews,
   searchNewsChain,
+  searchQuoraBrowser,
+  searchRedditBrowser,
   searchStackExchange,
   searchWikipedia
 } from './lib/engines.js';
@@ -471,6 +473,8 @@ export async function executeSearch(args, validatedQuery) {
   const poolSize = Math.min(24, Math.max(maxResults * 2, 20));
   const explicitBrave = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('brave'));
   const explicitGoogle = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('google'));
+  const explicitReddit = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('reddit'));
+  const explicitQuora = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('quora'));
   const siteInfo = siteFilter ? classifySiteHost(siteFilter) : null;
   const siteDiscoveryTerms = siteFilter ? stripSearchOperators(query) : '';
   const siteDiscoveryPromise = (siteFilter && (siteInfo || mapSite || !siteDiscoveryTerms))
@@ -496,6 +500,8 @@ export async function executeSearch(args, validatedQuery) {
   let chain = [
     ...(explicitBrave ? [{ name: 'brave', kind: 'primary', run: () => searchBrave(query, poolSize) }] : []),
     ...(explicitGoogle ? [{ name: 'google', kind: 'browser', run: () => searchGoogleBrowser(query, poolSize, lang, freshness) }] : []),
+    ...(explicitReddit ? [{ name: 'reddit', kind: 'browser', run: () => searchRedditBrowser(query, poolSize, lang, freshness) }] : []),
+    ...(explicitQuora ? [{ name: 'quora', kind: 'browser', run: () => searchQuoraBrowser(query, poolSize, lang, freshness) }] : []),
     ...(seSiteExplicit ? [seEntry] : []),
     { name: 'ddg', kind: 'browser', run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness) },
     { name: 'europepmc', kind: 'api', run: () => searchEuropePmc(apiKwQuery, maxResults, freshness) },
@@ -714,6 +720,18 @@ export async function executeSearch(args, validatedQuery) {
   // they carry no flags and are not demoted, skipping URLs already in results[]
   if (!newsMode) {
     try {
+      const EXPLICIT_LOCAL_HOST = {
+        reddit: 'reddit.com',
+        quora: 'quora.com',
+        'hacker-news': 'news.ycombinator.com',
+        wikipedia: 'wikipedia.org',
+        europepmc: 'europepmc.org'
+      };
+      const localSiteFilter = siteFilter || (
+        engFilter && engFilter.explicit && engFilter.allowed.length === 1
+          ? (EXPLICIT_LOCAL_HOST[engFilter.allowed[0]] || '')
+          : ''
+      );
       const existingLocalKeys = new Set();
       for (const r of results) {
         if (r && r.url) {
@@ -721,7 +739,7 @@ export async function executeSearch(args, validatedQuery) {
           existingLocalKeys.add(canonicalLocalKey(r.url));
         }
       }
-      const local = await findLocalPages(query, siteFilter);
+      const local = await findLocalPages(query, localSiteFilter);
       for (let i = local.length - 1; i >= 0; i--) {
         const meta = local[i];
         if (existingLocalKeys.has(normalizeUrl(meta.u)) || existingLocalKeys.has(canonicalLocalKey(meta.u))) continue;
