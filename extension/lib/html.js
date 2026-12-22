@@ -20,21 +20,60 @@ export function decodeEntities(text) {
     .replace(/&([a-zA-Z]+);/g, (raw, name) => Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : raw);
 }
 
-const INLINE_TAG_NAME = 'a|span|b|strong|i|em|u|s|del|strike|code|kbd|sup|sub|small|abbr|cite|time|mark|font|var|samp|q|wbr';
-const INLINE_TAG_RE = new RegExp('<\\/?(?:' + INLINE_TAG_NAME + ')\\b(?:"[^"]*"|\'[^\']*\'|[^>])*>', 'gi');
+const INLINE_TAG_SET = new Set(['a', 'span', 'b', 'strong', 'i', 'em', 'u', 's', 'del', 'strike', 'code', 'kbd', 'sup', 'sub', 'small', 'abbr', 'cite', 'time', 'mark', 'font', 'var', 'samp', 'q', 'wbr']);
 
 export function stripTags(html) {
   const raw = String(html || '');
-  // No '>' anywhere means no complete tag: skip the scans (a tag-open with no
-  // closer makes every start position scan to EOF — O(n²) on hostile input)
-  if (raw.indexOf('>') === -1) return collapseWhitespace(raw.replace(/</g, ' '));
-  // Strip inline tags to '' so adjacent punctuation stays flush ("word," not
-  // "word ,"); strip block tags with quoted-attr safety to ' '.
-  return raw
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(INLINE_TAG_RE, '')
-    .replace(/<[a-zA-Z!/](?:"[^"]*"|'[^']*'|[^>"'])*>/g, ' ')
-    .replace(/<[^>]*>/g, ' ');
+  if (raw.indexOf('<') === -1) return collapseWhitespace(raw);
+  // Single O(n) pass avoids quadratic backtracking on unclosed `<a <a ...` tails.
+  const n = raw.length;
+  const parts = [];
+  let i = 0;
+  while (i < n) {
+    const lt = raw.indexOf('<', i);
+    if (lt === -1) { parts.push(raw.slice(i)); break; }
+    if (lt > i) parts.push(raw.slice(i, lt));
+    if (raw.startsWith('<!--', lt)) {
+      const endCom = raw.indexOf('-->', lt + 4);
+      if (endCom === -1) { parts.push(' '); break; }
+      parts.push(' ');
+      i = endCom + 3;
+      continue;
+    }
+    const nextChar = raw[lt + 1] || '';
+    if (!/[a-zA-Z!/]/.test(nextChar)) {
+      parts.push('<');
+      i = lt + 1;
+      continue;
+    }
+    let j = lt + 1;
+    let quote = '';
+    let closed = false;
+    while (j < n) {
+      const ch = raw[j];
+      if (quote) {
+        if (ch === quote) quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '<') {
+        break;
+      } else if (ch === '>') {
+        closed = true;
+        break;
+      }
+      j++;
+    }
+    if (!closed) {
+      parts.push(' ');
+      i = j < n ? j : lt + 1;
+      continue;
+    }
+    const nameM = raw.slice(lt + 1, j).match(/^\/?\s*([a-zA-Z0-9-]+)/);
+    const tagName = nameM ? nameM[1].toLowerCase() : '';
+    if (!INLINE_TAG_SET.has(tagName)) parts.push(' ');
+    i = j + 1;
+  }
+  return parts.join('');
 }
 
 export function collapseWhitespace(text) {
@@ -109,7 +148,7 @@ export function extractMetadata(html, baseUrl) {
     const h = linkTag[0].match(/\bhref=(?:"([^"]*)"|'([^']*)')/i);
     const canonical = h ? cleanText(h[1] !== undefined ? h[1] : h[2]) : '';
     if (canonical) {
-      const abs = absUrl(decodeEntities(canonical), baseUrl);
+      const abs = absUrl(canonical, baseUrl);
       if (isHttpUrl(abs)) meta.canonical = abs;
     }
   }
@@ -182,7 +221,7 @@ function imgDimAttr(tag, name) {
   return m ? Number(m[1] || m[2] || m[3]) : 0;
 }
 
-function isTinyIconImg(tag, srcAbs, alt) {
+function isTinyIconImg(tag, srcAbs) {
   // Drop UI chrome classes and tiny decorative inline icons (e.g. 25x25
   // bullet icons, 20x20 edit pencils, 16x16 badges, 1x1 tracking pixels).
   // Larger portrait cards (e.g. Fandom 80x80 avatars) and figures stay and
@@ -228,7 +267,7 @@ function formatImgMarkdown(tag, baseUrl, opts) {
   const abs = extractImgSrc(tag, baseUrl);
   if (!abs) return '';
   const alt = extractImgAlt(tag);
-  if (isTinyIconImg(tag, abs, alt)) return '';
+  if (isTinyIconImg(tag, abs)) return '';
   const md = '![' + (alt || 'image') + '](' + encodeMdUrl(upgradeThumbUrl(abs)) + ')';
   if (opts && opts.inTable) return ' ' + md + ' ';
   return '\n\n' + md + '\n\n';
@@ -280,7 +319,7 @@ function stripBalancedTagByMarker(html, openRe, tagName) {
       depth += t[1] ? -1 : 1;
       if (depth === 0) { end = t.index + t[0].length; break; }
     }
-    if (end === -1) continue;
+    if (end === -1) break;
     out += html.slice(pos, start);
     pos = end;
     openRe.lastIndex = pos;
@@ -311,7 +350,10 @@ function inlineMarkdown(fragment, baseUrl, opts) {
   return convertInlineMarkup(fragment, baseUrl, opts);
 }
 
-function tableToMarkdown(inner, baseUrl) {
+function tableToMarkdown(inner, baseUrl, codeBlocks, depth = 0) {
+  if (depth < 8 && /<table\b/i.test(inner)) {
+    inner = convertTables(inner, baseUrl, codeBlocks, depth + 1);
+  }
   const capMatch = inner.match(/<caption[^>]*>([\s\S]*?)<\/caption>/i);
   const rows = [];
   const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
@@ -321,7 +363,16 @@ function tableToMarkdown(inner, baseUrl) {
     const cellRe = /<(?:th|td)\b[^>]*>([\s\S]*?)<\/(?:th|td)>/gi;
     let c;
     while ((c = cellRe.exec(m[1])) !== null) {
-      cells.push(inlineMarkdown(c[1], baseUrl, { inTable: true }).replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').replace(/\|/g, '\\|').trim());
+      let cell = inlineMarkdown(c[1], baseUrl, { inTable: true });
+      if (Array.isArray(codeBlocks)) {
+        cell = cell.replace(/\uE000SE_CB_(\d+)\uE000/g, (_, idx) => {
+          const blk = codeBlocks[Number(idx)] || '';
+          if (!blk.startsWith('```')) return blk;
+          const body = blk.replace(/^```[^\n]*\n?|\n?```$/g, '').replace(/\s+/g, ' ').trim();
+          return body ? '`' + body.replace(/`/g, '') + '`' : '';
+        });
+      }
+      cells.push(cell.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').replace(/\|/g, '\\|').trim());
     }
     if (cells.length && cells.some(Boolean)) rows.push(cells);
   }
@@ -339,12 +390,13 @@ function tableToMarkdown(inner, baseUrl) {
   return lines.join('\n');
 }
 
-function convertTables(html, baseUrl) {
+function convertTables(html, baseUrl, codeBlocks, tblDepth = 0) {
   // depth-counted: the previous lazy ([\s\S]*?)<\/table> truncated at the
   // first inner </table>, mangling nested tables
   let out = '';
   let pos = 0;
   const openRe = /<table\b[^>]*>/gi;
+  const closeTableRe = /<\/table[^>]*>/iy;
   let m;
   while ((m = openRe.exec(html)) !== null) {
     if (m.index < pos) continue;
@@ -358,9 +410,10 @@ function convertTables(html, baseUrl) {
       depth += t[1] ? -1 : 1;
       if (depth === 0) { end = t.index; break; }
     }
-    if (end === -1) continue;
-    out += html.slice(pos, m.index) + tableToMarkdown(html.slice(contentStart, end), baseUrl);
-    const closeM = /^<\/table[^>]*>/i.exec(html.slice(end));
+    if (end === -1) break;
+    out += html.slice(pos, m.index) + tableToMarkdown(html.slice(contentStart, end), baseUrl, codeBlocks, tblDepth);
+    closeTableRe.lastIndex = end;
+    const closeM = closeTableRe.exec(html);
     pos = end + (closeM ? closeM[0].length : 0);
     openRe.lastIndex = pos;
   }
@@ -368,7 +421,7 @@ function convertTables(html, baseUrl) {
   return out + html.slice(pos);
 }
 
-function convertInfoboxes(html, baseUrl, collected) {
+function convertInfoboxes(html, baseUrl) {
   return html.replace(/<aside\b[^>]*portable-infobox[^>]*>([\s\S]*?)<\/aside>/gi, (_, inner) => {
     const lines = [];
     const title = inlineMarkdown((inner.match(/<(?:h1|h2)\b[^>]*>([\s\S]*?)<\/(?:h1|h2)>/i) || [])[1] || '', baseUrl);
@@ -413,12 +466,20 @@ export function htmlToMarkdown(html, baseUrl) {
   t = stripBalancedTagByMarker(t, /<span\b[^>]*class=["'][^"']*mw-cite-backlink[^"']*["'][^>]*>/gi, 'span');
   t = stripBalancedTagByMarker(t, /<div\b[^>]*class=["'][^"']*\b(?:wikia-slideshow-toolbar|wikia-slideshow-prev-next)\b[^"']*["'][^>]*>/gi, 'div');
   t = stripReferenceSups(t);
+  const codeBlocks = [];
+  const pushMathSlot = (tex) => {
+    const clean = decodeEntities(tex).replace(/\$/g, '\\$').trim();
+    if (!clean) return ' ';
+    const slot = codeBlocks.length;
+    codeBlocks.push('$' + clean + '$');
+    return ' \uE000SE_CB_' + slot + '\uE000 ';
+  };
   t = t.replace(/<math\b[\s\S]*?<\/math>/gi, (mathEl) => {
     let tex = '';
-    const dmw = mathEl.match(/data-mw='([^']*)'/i);
+    const dmw = mathEl.match(/data-mw=(?:'([^']*)'|"([^"]*)")/i);
     if (dmw) {
       try {
-        const obj = JSON.parse(dmw[1]);
+        const obj = JSON.parse(decodeEntities(dmw[1] !== undefined ? dmw[1] : dmw[2]));
         tex = obj && obj.body && typeof obj.body.extsrc === 'string' ? obj.body.extsrc : '';
       } catch (e) { /* fall through */ }
     }
@@ -427,18 +488,33 @@ export function htmlToMarkdown(html, baseUrl) {
       const alt = mathEl.match(/alttext="([^"]*)"/i);
       tex = (ann && ann[1]) || (alt && alt[1]) || '';
     }
-    return tex ? ' $' + decodeEntities(tex).replace(/\$/g, '\\$') + '$ ' : ' ';
+    return pushMathSlot(tex);
   });
-  t = t.replace(/<annotation[^>]*encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>/gi, (_, tex) => {
-    return ' $' + decodeEntities(tex).replace(/\$/g, '\\$') + '$ ';
-  });
+  t = t.replace(/<annotation[^>]*encoding="application\/x-tex"[^>]*>([\s\S]*?)<\/annotation>/gi, (_, tex) => pushMathSlot(tex));
   t = t.replace(/\sdata-mw=(?:'[^']*'|"[^"]*")/gi, '');
   t = t.replace(/<(h[1-6]|a)\b([^>]*)>([\s\S]*?)<\/\1>/gi, (_, tag, attrs, inner) => {
     return '<' + tag + attrs + '>' + inner.replace(/<svg\b[\s\S]*?<\/svg>/gi, ' ') + '</' + tag + '>';
   });
-  const codeBlocks = [];
-  t = t.replace(/<pre\b[^>]*class="[^"]*mermaid[^"]*"[^>]*>([\s\S]*?)<\/pre>/gi, (_, code) => {
-    return '\n```mermaid\n' + collapseWhitespace(decodeEntities(stripTags(code))) + '\n```\n';
+  t = t.replace(/<div\b[^>]*class="[^"]*\bhighlight-source-([a-zA-Z0-9_+-]+)\b[^"]*"[^>]*>([\s\S]*?)<\/div>/gi, (_, srcLang, inner) => {
+    return inner.replace(/<pre\b/i, '<pre data-lang="' + srcLang + '"');
+  });
+  t = t.replace(/<pre\b([^>]*)>([\s\S]*?)<\/pre>/gi, (_, preAttrs, code) => {
+    const isMermaid = /\bclass=["'][^"']*\bmermaid\b/i.test(preAttrs);
+    const langM = isMermaid
+      ? null
+      : (preAttrs.match(/\bdata-lang=["']([a-zA-Z0-9_+-]+)["']/i)
+        || code.match(/<code\b[^>]*class="[^"]*\b(?:language|lang)-([a-zA-Z0-9_+-]+)\b[^"]*"/i)
+        || preAttrs.match(/\bclass="[^"]*\b(?:language|lang)-([a-zA-Z0-9_+-]+)\b[^"]*"/i));
+    const langTag = isMermaid ? 'mermaid' : (langM ? langM[1].toLowerCase() : '');
+    const cleanedCode = code
+      .replace(/<br\b[^>]*>/gi, '\n')
+      .replace(/<\/?(?:code|pre|span|a|strong|em|b|i|u|mark|small|sub|sup|font|div)\b[^>]*>/gi, '');
+    const rawCode = decodeEntities(cleanedCode)
+      .replace(/\r\n?/g, '\n')
+      .replace(/^\n+|\n+$/g, '');
+    const slot = codeBlocks.length;
+    codeBlocks.push('```' + langTag + '\n' + rawCode + '\n```');
+    return '\n\uE000SE_CB_' + slot + '\uE000\n';
   });
   t = t.replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, (svg) => {
     if (
@@ -454,25 +530,7 @@ export function htmlToMarkdown(html, baseUrl) {
     return '\n\uE000SE_CB_' + slot + '\uE000\n';
   });
   t = convertInfoboxes(t, baseUrl);
-  t = convertTables(t, baseUrl);
-  t = t.replace(/<div\b[^>]*class="[^"]*\bhighlight-source-([a-zA-Z0-9_+-]+)\b[^"]*"[^>]*>([\s\S]*?)<\/div>/gi, (_, srcLang, inner) => {
-    return inner.replace(/<pre\b/i, '<pre data-lang="' + srcLang + '"');
-  });
-  t = t.replace(/<pre\b([^>]*)>([\s\S]*?)<\/pre>/gi, (_, preAttrs, code) => {
-    const langM = preAttrs.match(/\bdata-lang=["']([a-zA-Z0-9_+-]+)["']/i)
-      || code.match(/<code\b[^>]*class="[^"]*\b(?:language|lang)-([a-zA-Z0-9_+-]+)\b[^"]*"/i)
-      || preAttrs.match(/\bclass="[^"]*\b(?:language|lang)-([a-zA-Z0-9_+-]+)\b[^"]*"/i);
-    const langTag = langM ? langM[1].toLowerCase() : '';
-    const cleanedCode = code
-      .replace(/<br\b[^>]*>/gi, '\n')
-      .replace(/<\/?(?:code|pre|span|a|strong|em|b|i|u|mark|small|sub|sup|font|div)\b[^>]*>/gi, '');
-    const rawCode = decodeEntities(cleanedCode)
-      .replace(/\r\n?/g, '\n')
-      .replace(/^\n+|\n+$/g, '');
-    const slot = codeBlocks.length;
-    codeBlocks.push('```' + langTag + '\n' + rawCode + '\n```');
-    return '\n\uE000SE_CB_' + slot + '\uE000\n';
-  });
+  t = convertTables(t, baseUrl, codeBlocks);
   t = t.replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lvl, txt) => {
     return '\n' + '#'.repeat(Number(lvl)) + ' ' + inlineMarkdown(txt, baseUrl) + '\n';
   });
@@ -668,8 +726,14 @@ export function extractMainContentHtml(html) {
   if (mainBlock) return mainBlock;
   const roleMain = extractTagBlock(s, /<div\b[^>]*\brole=["']main["'][^>]*>/i, 'div');
   if (roleMain) return roleMain;
-  const articles = s.match(/<article\b[^>]*>[\s\S]*?<\/article>/gi);
-  if (articles && articles.length === 1) return articles[0];
+  const artOpen = s.match(/<article\b[^>]*>/i);
+  if (artOpen) {
+    const firstArt = extractTagBlock(s, /<article\b[^>]*>/i, 'article');
+    if (firstArt) {
+      const afterIdx = artOpen.index + artOpen[0].length + firstArt.length;
+      if (!/<article\b[^>]*>/i.test(s.slice(afterIdx))) return firstArt;
+    }
+  }
   const contentDiv = extractTagBlock(s, /<div\b[^>]*\bid=["'](?:main-content|content|article-body)["'][^>]*>/i, 'div');
   return contentDiv || '';
 }
@@ -783,19 +847,19 @@ export function inferFreshness(query) {
 }
 
 const SCRIPT_RANGES = [
-  [/[\u3040-\u30FF]/, 'ja'],
-  [/[\uAC00-\uD7AF]/, 'ko'],
-  [/[\u4E00-\u9FFF]/, 'zh'],
-  [/[\u0400-\u04FF]/, 'ru'],
-  [/[\u0600-\u06FF]/, 'ar'],
-  [/[\u0900-\u097F]/, 'hi'],
-  [/[\u0370-\u03FF]/, 'el'],
-  [/[\u0590-\u05FF]/, 'he'],
-  [/[\u0980-\u09FF]/, 'bn'],
-  [/[\u0E00-\u0E7F]/, 'th'],
-  [/[\u0E80-\u0EFF]/, 'lo'],
-  [/[\u10A0-\u10FF]/, 'ka'],
-  [/[\u0530-\u058F]/, 'hy']
+  [/[\u3040-\u30FF]/g, 'ja'],
+  [/[\uAC00-\uD7AF]/g, 'ko'],
+  [/[\u4E00-\u9FFF]/g, 'zh'],
+  [/[\u0400-\u04FF]/g, 'ru'],
+  [/[\u0600-\u06FF]/g, 'ar'],
+  [/[\u0900-\u097F]/g, 'hi'],
+  [/[\u0370-\u03FF]/g, 'el'],
+  [/[\u0590-\u05FF]/g, 'he'],
+  [/[\u0980-\u09FF]/g, 'bn'],
+  [/[\u0E00-\u0E7F]/g, 'th'],
+  [/[\u0E80-\u0EFF]/g, 'lo'],
+  [/[\u10A0-\u10FF]/g, 'ka'],
+  [/[\u0530-\u058F]/g, 'hy']
 ];
 
 export function extractHtmlLang(html) {
@@ -808,7 +872,7 @@ export function detectLang(text, latinFallback) {
   const latin = (s.match(/[A-Za-z]/g) || []).length;
   let best = latinFallback || 'en', bestScore = latin, kana = 0, han = 0;
   for (const [re, code] of SCRIPT_RANGES) {
-    const n = (s.match(new RegExp(re.source, 'g')) || []).length;
+    const n = (s.match(re) || []).length;
     if (code === 'ja') kana = n;
     else if (code === 'zh') han = n;
     const weight = (code === 'ja' || code === 'ko' || code === 'zh') ? 2.5 : 1;

@@ -13,6 +13,7 @@ let oa429 = false;
 let ddgTabSeq = 100;
 const ddgTabs = {};
 const ddgExpanded = {};
+const bingCalls = [];
 
 const sandbox = {
   console, setTimeout, clearTimeout, setInterval, clearInterval,
@@ -175,6 +176,7 @@ const sandbox = {
       });
     }
     if (u.startsWith('https://www.bing.com/search')) {
+      bingCalls.push(u);
       return new Response(`<?xml version="1.0"?><rss><channel><item><title>Fallback</title><link>https://example.org/f</link><description>Fallback desc</description></item></channel></rss>`, {
         status: 200, headers: { 'content-type': 'application/xml' }
       });
@@ -206,7 +208,7 @@ const sandbox = {
       query: async () => [],
       create: async ({ url }) => {
         const s = String(url);
-        if (s.includes('Albert%20Einstein') || s.includes('Anthropic%20Claude')) {
+        if (s.includes('Albert%20Einstein') || s.includes('Anthropic%20Claude') || s.includes('TabThrowProbe') || s.includes('TabNullProbe')) {
           const id = ++ddgTabSeq;
           ddgTabs[id] = s;
           return { id, status: 'complete', url: s, title: 'DuckDuckGo' };
@@ -220,8 +222,9 @@ const sandbox = {
       executeScript: async ({ target, func }) => {
         const id = target && target.tabId;
         const tabUrl = ddgTabs[id] || '';
-        const fnName = func && func.name ? func.name : '';
-        if (fnName === 'ddgClickMoreResults') {
+        if (tabUrl.includes('TabThrowProbe')) throw new Error('injected script failure');
+        if (tabUrl.includes('TabNullProbe')) return [{ result: null }];
+        if (func && String(func).includes('.click()')) {
           ddgExpanded[id] = true;
           return [{ result: true }];
         }
@@ -303,6 +306,7 @@ await workerMod.link(linker);
 await workerMod.evaluate();
 
 const htmlMod = await load('lib/html.js');
+const netMod = await load('lib/net.js');
 const corpusMod = await load('lib/corpus.js');
 
 const callTool = (tool, args) => new Promise((resolve, reject) => {
@@ -329,8 +333,12 @@ assert.equal(oaRes.results[0].url, 'https://arxiv.org/abs/1706.03762');
 assert.ok(oaRes.results[0].snippet.includes('Dominant sequence transduction models use attention'));
 
 oa429 = true;
-const oaFallback = await callTool('scout', { query: 'crossref fallback attention transformer', engines: ['openalex'], freshness: 'year' });
-oa429 = false;
+let oaFallback;
+try {
+  oaFallback = await callTool('scout', { query: 'crossref fallback attention transformer', engines: ['openalex'], freshness: 'year' });
+} finally {
+  oa429 = false;
+}
 assert.equal(oaFallback.engine, 'openalex');
 assert.equal(oaFallback.results[0].url, 'https://doi.org/10.48550/arXiv.1706.03762');
 assert.ok(oaFallback.results[0].snippet.includes('Crossref fallback abstract text.'));
@@ -357,7 +365,12 @@ assert.equal(ghIssueDoc.source, 'github-api');
 assert.ok(ghIssueDoc.text.includes('Support AbortSignal cancellation') && ghIssueDoc.text.includes('@maintainer'));
 
 ghRepo403 = true;
-const ghFallback = await callTool('read', { url: 'https://github.com/owner/ratelimit', format: 'auto' });
+let ghFallback;
+try {
+  ghFallback = await callTool('read', { url: 'https://github.com/owner/ratelimit', format: 'auto' });
+} finally {
+  ghRepo403 = false;
+}
 assert.equal(ghFallback.source, 'http');
 assert.ok(ghFallback.text.includes('Fallback HTML content'));
 
@@ -398,7 +411,44 @@ assert.ok(mdOut.includes('**Term A**') && mdOut.includes(': Definition A'), 'dl/
 assert.ok(!mdOut.includes('- !['), 'list images unwrapped from bullet prefix');
 assert.ok(!mdOut.includes('1/2'), 'slideshow counter stripped');
 assert.ok(!mdOut.includes('star systemsW') && mdOut.includes('[star systems](https://en.wikipedia.org/wiki/Star_system).'), 'Fandom W badge stripped');
-assert.equal(mdOut.match(/Saitama performs/g).length, 1, 'duplicate bold figcaption inside figure+li collapsed');
+assert.equal((mdOut.match(/Saitama performs/g) || []).length, 1, 'duplicate bold figcaption inside figure+li collapsed');
+
+// 5b. html.js edge-case & quadratic-guard tests: Mermaid, nested table/list, entity-encoded data-mw, nested <article>, unclosed tags
+const edgeHtml = `
+  <pre class="mermaid">graph TD\nA --> B\nB &lt; C</pre>
+  <math data-mw="{&quot;body&quot;:{&quot;extsrc&quot;:&quot;a &lt; b &amp; c&quot;}}"></math>
+  <aside class="portable-infobox"><div class="pi-data"><h3>Example</h3><div><pre data-lang="js">const x = 1;</pre></div></div></aside>
+  <table><tr><th>H</th></tr><tr><td>Outer<table><tr><td>Inner</td></tr></table>Tail</td></tr></table>
+  <ul><li>Top<ul><li>Nested</li></ul></li></ul>
+`;
+const edgeMd = htmlMod.namespace.htmlToMarkdown(edgeHtml, 'https://example.org/edge');
+assert.ok(edgeMd.includes('```mermaid\ngraph TD\nA --> B\nB < C\n```'), 'Mermaid preserves -->, <, and newlines');
+assert.ok(edgeMd.includes('$a < b & c$'), 'entity-encoded double-quoted data-mw math preserved');
+assert.ok(edgeMd.includes('Inner') && edgeMd.includes('Tail'), 'nested <table> keeps outer tail intact');
+assert.ok(edgeMd.includes('- Top') && edgeMd.includes('Nested'), 'nested <ul> converted cleanly');
+assert.ok(edgeMd.includes('const x = 1;'), 'pre inside infobox preserved');
+
+const nestedArtHtml = '<div><article><section><article>inner art</article></section><p>outer tail content</p></article></div>';
+const mainArt = htmlMod.namespace.extractMainContentHtml(nestedArtHtml);
+assert.ok(mainArt.includes('inner art') && mainArt.includes('outer tail content'), 'nested <article> does not truncate at inner </article>');
+assert.equal(htmlMod.namespace.extractMainContentHtml('<article>one</article><article>two</article>'), '', 'multiple top-level <article> blocks do not return single article');
+
+const hostileUnclosed = '<p>ok</p>' + '<a href="x '.repeat(5000);
+const t0 = Date.now();
+const strippedHostile = htmlMod.namespace.stripTags(hostileUnclosed);
+assert.ok(strippedHostile.includes('ok') && (Date.now() - t0) < 500, 'stripTags stays linear on thousands of unclosed tags');
+
+// 5c. net.js edge-case tests: devalueDecode guard & cache index pruning serialization
+assert.equal(netMod.namespace.devalueDecode([]), null);
+assert.equal(netMod.namespace.devalueDecode(null), null);
+const safeObj = netMod.namespace.devalueDecode([{ a: 1, __proto__: 1, constructor: 1, prototype: 1 }, 42]);
+assert.equal(Object.prototype.hasOwnProperty.call(safeObj, 'prototype'), false);
+assert.equal(Object.prototype.hasOwnProperty.call(safeObj, 'constructor'), false);
+await netMod.namespace.cachePut('se|q43|k1', { ok: 1 }, 50);
+await new Promise(r => setTimeout(r, 70));
+assert.equal(await netMod.namespace.cacheGet('se|q43|k1'), null);
+await netMod.namespace.cachePut('se|q43|k2', { ok: 2 }, 5000);
+assert.ok(!Object.prototype.hasOwnProperty.call(storageData['se|cidx'] || {}, 'se|q43|k1'), 'expired key pruned from se|cidx without racing cachePut');
 
 // 6. corpus.js unit behavior
 assert.equal(corpusMod.namespace.canonicalLocalKey('https://www.example.com/wiki/Page/?render=fresh&utm_source=x'), 'https://example.com/wiki/Page');
@@ -406,7 +456,8 @@ const cleanedSnip = corpusMod.namespace.formatLocalSnippet('## Heading\n\n![Logo
 assert.equal(cleanedSnip, 'Heading Read the docs closely.');
 
 // 7. Full DuckDuckGo SPA features: rich extras (duck_assist, infobox, related_queries, did_you_mean),
-//    #more-results in-tab pagination for max_results > 10, and Full DDG News vertical (iar=news)
+//    #more-results in-tab pagination for max_results > 10, Full DDG News vertical (iar=news), and tab cleanup on failure
+const bingCountBeforeDdg = bingCalls.length;
 const ddgRich = await callTool('scout', { query: 'Albert Einstein relativity physics theory', max_results: 15 });
 assert.equal(ddgRich.engine, 'ddg');
 assert.equal(ddgRich.results.length, 15, 'clicks #more-results inside same full DDG tab to satisfy max_results=15');
@@ -420,6 +471,17 @@ assert.equal(ddgNews.news, true);
 assert.equal(ddgNews.engine, 'ddg');
 assert.equal(ddgNews.results.length, 3);
 assert.equal(ddgNews.results[0].url, 'https://news.example.org/claude-update');
-assert.equal(Object.keys(ddgTabs).length, 0, 'all DDG tabs closed after searches');
+assert.match(String(ddgNews.results[0].date || ''), /^\d{4}-\d{2}-\d{2}$/, 'normalizeResultDates stamps ISO date on relative news age');
+assert.equal(bingCalls.length, bingCountBeforeDdg, 'Full DDG handled both queries without unexpected bing-rss fallback');
+
+await assert.rejects(
+  () => callTool('scout', { query: 'TabThrowProbe failure check', engines: ['ddg'] }),
+  /injected script failure|search failed/
+);
+await assert.rejects(
+  () => callTool('scout', { query: 'TabNullProbe failure check', engines: ['ddg'] }),
+  /no results|search failed/
+);
+assert.equal(Object.keys(ddgTabs).length, 0, 'all DDG tabs closed after happy-path and failing searches');
 
 console.log('ALL_AGENTIC_CAPABILITIES_TESTS_PASSED');

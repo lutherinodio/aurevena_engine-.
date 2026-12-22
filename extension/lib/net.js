@@ -158,6 +158,7 @@ export async function bridgeRequest(path, payload, timeoutMs, opts) {
 // SvelteKit devalue payloads encode repeated/complex values as integer
 // indices into one flat array; expand them recursively.
 export function devalueDecode(arr) {
+  if (!Array.isArray(arr) || !arr.length) return null;
   function dec(v, depth) {
     if (typeof v === 'number') {
       if (!Number.isInteger(v) || v < 0 || v >= arr.length || depth > 64) return null;
@@ -168,8 +169,8 @@ export function devalueDecode(arr) {
     if (typeof v === 'object') {
       const out = {};
       for (const k of Object.keys(v)) {
-        // attacker-controlled keys: never let __proto__/constructor onto the object
-        if (k === '__proto__' || k === 'constructor') continue;
+        // attacker-controlled keys: never let prototype pollution keys onto the object
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
         out[k] = dec(v[k], depth + 1);
       }
       return out;
@@ -295,6 +296,9 @@ export async function httpText(url, options) {
     body = decodeResponseBody(resp, merged);
   } else {
     const rawBuf = new Uint8Array(await resp.arrayBuffer());
+    if (rawBuf.byteLength > MAX_HTTP_BODY_BYTES) {
+      throw new Error('HTTP body too large (> ' + MAX_HTTP_BODY_BYTES + ' bytes buffered) from ' + hostOf(url));
+    }
     body = decodeResponseBody(resp, rawBuf);
   }
   return { body: body, contentType: resp.headers.get('content-type') || '', resp: resp };
@@ -351,7 +355,8 @@ export async function resolveGoogleNewsArticleUrl(urlStr, timeoutMs = 2000) {
       let outer = null;
       try { outer = JSON.parse(line); } catch (e) { continue; } // one malformed line must not abort the scan
       if (Array.isArray(outer) && Array.isArray(outer[0]) && outer[0][0] === 'wrb.fr' && typeof outer[0][2] === 'string') {
-        const inner = JSON.parse(outer[0][2]);
+        let inner = null;
+        try { inner = JSON.parse(outer[0][2]); } catch (e) { continue; }
         const target = Array.isArray(inner) && inner[0] === 'garturlres' && typeof inner[1] === 'string' ? inner[1] : '';
         if (target && !/(?:^|\.)google\.com$/i.test(hostOf(target))) {
           return assertPublicUrl(target).href;
@@ -407,27 +412,41 @@ export function serializeByHost(urlOrHost, fn, gapMs = HOST_FETCH_GAP_MS) {
     try {
       return await fn();
     } finally {
+      hostLastAt.delete(h);
       hostLastAt.set(h, Date.now());
     }
   });
   const tail = run.catch(() => {}).finally(() => {
     if (hostQueue.get(h) === tail) hostQueue.delete(h);
-    if (hostLastAt.size > 50) hostLastAt.clear();
+    if (hostLastAt.size > 50) {
+      const cutoff = Date.now() - 60000;
+      for (const [k, ts] of hostLastAt) {
+        if (ts < cutoff) hostLastAt.delete(k);
+      }
+      while (hostLastAt.size > 50) {
+        const oldest = hostLastAt.keys().next().value;
+        if (oldest === undefined) break;
+        hostLastAt.delete(oldest);
+      }
+    }
   });
   hostQueue.set(h, tail);
   return run;
 }
 
 function pruneIndexKey(key) {
-  // removals bypass cachePutLocked; without this the eviction index keeps
-  // dead keys forever and eviction "drops" already-gone entries
-  chrome.storage.local.get(CACHE_INDEX_KEY).then((obj) => {
-    const idx = obj && obj[CACHE_INDEX_KEY];
-    if (idx && Object.prototype.hasOwnProperty.call(idx, key)) {
-      delete idx[key];
-      chrome.storage.local.set({ [CACHE_INDEX_KEY]: idx }).catch(() => {});
-    }
-  }).catch(() => {});
+  // Serialized on cacheWriteQueue alongside cachePutLocked so index reads/writes never race.
+  const next = cacheWriteQueue.then(async () => {
+    try {
+      const obj = await chrome.storage.local.get(CACHE_INDEX_KEY);
+      const idx = obj && obj[CACHE_INDEX_KEY];
+      if (idx && Object.prototype.hasOwnProperty.call(idx, key)) {
+        delete idx[key];
+        await chrome.storage.local.set({ [CACHE_INDEX_KEY]: idx });
+      }
+    } catch (e) { /* index prune is best-effort */ }
+  });
+  cacheWriteQueue = next.catch(() => {});
 }
 
 export async function cachePeek(key) {
