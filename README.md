@@ -1,6 +1,3 @@
-<p align="center">
-  <img src="assets/aurevena-search-icon.jpg" width="128" alt="Aurevena Search icon" />
-</p>
 
 # Aurevena Search
 
