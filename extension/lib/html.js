@@ -257,6 +257,7 @@ function stripReferenceSups(html) {
   return String(html || '')
     .replace(/<sup\b[^>]*class="[^"]*\b(?:reference|sup)\b[^"]*"[^>]*>[\s\S]*?<\/sup>/gi, '')
     .replace(/<sup\b[^>]*>\s*<a\b[^>]*>\s*(?:\[\s*\d+\s*\]|\d{1,3}(?:[-,\u2013]\d{1,3})?)\s*<\/a>\s*<\/sup>/gi, '')
+    .replace(/([.!?,"”’)\]]|\s)<sup\b[^>]*>\s*(?:\[\s*\d+\s*\]|\d{1,3})\s*<\/sup>/gi, '$1')
     .replace(/<sup\b[^>]*>\s*(?:<small\b[^>]*>\s*)?<span\b[^>]*\bexplain\b[^>]*>W<\/span>(?:\s*<\/small>)?\s*<\/sup>/gi, '');
 }
 

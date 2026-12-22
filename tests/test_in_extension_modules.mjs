@@ -60,14 +60,14 @@ const wikiHtml = `
   <table><tr><th>Key</th><th>Val</th></tr><tr><td>Paradigms</td><td><a href="/wiki/Multi">Multi</a>:\n<a href="/wiki/Fn">Fn</a>&nbsp;<img width="20" height="20" alt="Edit" src="https://en.wikipedia.org/edit.png"></td></tr><tr><td></td><td></td></tr></table>
   <p><svg class="octicon" width="16" height="16"><path d="M0 0"></path></svg><a href="/t/a">a</a><a href="/t/b">b</a></p>
   <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 8 8"><path d="M2 4z"></path></svg>
-  <p>Caped Baldy hero citation test<sup><a href="#ref5">5</a></sup> and formula 10<sup>2</sup> stays intact.</p>
+  <p>Caped Baldy hero citation test<sup><a href="#ref5">5</a></sup> and punctuation."<sup>5</sup> and formula 10<sup>2</sup> stays intact.</p>
   <p>Saitama began as an ordinary salaried office worker living in Z-City and followed an intense daily training routine for three years to break his limiter.</p>
   <p>Saitama began as an ordinary salaried office worker living in Z-City and followed an intense daily training routine for three years to break his limiter.</p>
   <svg width="240" height="120"><rect width="200" height="80"/></svg>
 `;
 const wikiMd = htmlToMarkdown(wikiHtml, 'https://nier.fandom.com/wiki/YoRHa');
 assert.ok(!wikiMd.includes('```svg\n<svg xmlns="http://www.w3.org/2000/svg" width="1em"'), 'em/small viewBox UI SVG dot icon stripped');
-assert.ok(wikiMd.includes('Caped Baldy hero citation test and formula 102 stays intact.') || (wikiMd.includes('Caped Baldy hero citation test and') && !wikiMd.includes('test5')), 'citation link sup stripped without turning math sup into reference');
+assert.ok(wikiMd.includes('Caped Baldy hero citation test and punctuation." and formula 102 stays intact.'), 'citation link/punct sup stripped without turning math sup into reference');
 assert.equal((wikiMd.match(/ordinary salaried office worker/g) || []).length, 1, 'exact repeated long SEO paragraphs collapsed to one');
 assert.ok(!wikiMd.includes('## Contents'), 'MediaWiki #toc stripped');
 assert.ok(wikiMd.includes('## Design') && !wikiMd.includes('¶'), 'Sphinx/docs headerlink pilcrow stripped');

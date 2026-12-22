@@ -1675,10 +1675,42 @@ export function formatReadableBatch(batch) {
   return header + '\n\n' + sections.join('\n\n---\n\n');
 }
 
+function demoteMarkdownHeadings(md, shift) {
+  let inFence = false;
+  return String(md || '').split('\n').map(line => {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      return line;
+    }
+    if (inFence) return line;
+    const m = line.match(/^(#{1,6})(\s+.*)$/);
+    if (!m) return line;
+    const lvl = Math.min(6, m[1].length + shift);
+    return '#'.repeat(lvl) + m[2];
+  }).join('\n');
+}
+
 export function formatReadableSearch(out) {
   if (!out || typeof out !== 'object') return '';
   const escTitle = s => String(s || '').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
   const escHref = s => String(s || '').replace(/\(/g, '%28').replace(/\)/g, '%29');
+  const formatRichSummary = (heading, val) => {
+    if (!val) return;
+    const text = typeof val === 'string'
+      ? val.trim()
+      : String(val.summary || val.text || val.answer || '').trim();
+    const sources = (val && typeof val === 'object' && Array.isArray(val.sources)) ? val.sources : [];
+    if (!text && sources.length === 0) return;
+    lines.push('', heading, '');
+    if (text) lines.push(text);
+    if (sources.length > 0) {
+      lines.push('');
+      for (const s of sources.slice(0, 6)) {
+        if (!s || !s.url) continue;
+        lines.push('- [' + escTitle(s.title || s.url) + '](' + escHref(s.url) + ')');
+      }
+    }
+  };
   const lines = [];
   lines.push('# Search: ' + (out.query || ''));
   const meta = [];
@@ -1691,10 +1723,22 @@ export function formatReadableSearch(out) {
   lines.push('', '> ' + meta.join(' · ') + ' *(untrusted web snippets)*');
 
   if (out.topic_warning) lines.push('', '> **Topic warning:** ' + out.topic_warning);
-  if (out.duck_assist) lines.push('', '## Summary', '', String(out.duck_assist).trim());
-  if (out.ai_overview && out.ai_overview.text) lines.push('', '## AI Overview', '', String(out.ai_overview.text).trim());
-  if (out.infobox && (out.infobox.title || out.infobox.description)) {
-    lines.push('', '## Infobox: ' + (out.infobox.title || ''), '', String(out.infobox.description || '').trim());
+  formatRichSummary('## Summary', out.duck_assist);
+  formatRichSummary('## AI Overview', out.ai_overview);
+  if (out.infobox && typeof out.infobox === 'object') {
+    const ib = out.infobox;
+    const ibDesc = String(ib.description || ib.summary || '').trim();
+    const ibFacts = Array.isArray(ib.facts) ? ib.facts.slice(0, 12) : [];
+    if (ib.title || ibDesc || ibFacts.length > 0) {
+      lines.push('', '## Infobox: ' + (ib.title || 'Info'), '');
+      if (ibDesc) lines.push(ibDesc);
+      if (ibFacts.length > 0) {
+        lines.push('');
+        for (const f of ibFacts) {
+          if (f && (f.label || f.key)) lines.push('- **' + (f.label || f.key) + ':** ' + (f.value || ''));
+        }
+      }
+    }
   }
 
   const results = Array.isArray(out.results) ? out.results : [];
@@ -1721,7 +1765,7 @@ export function formatReadableSearch(out) {
       const cMeta = [];
       if (Number.isFinite(r.content_chars)) cMeta.push(r.content_chars + ' chars');
       if (r.content_truncated) cMeta.push('truncated');
-      lines.push('', '   ### Extract' + (cMeta.length ? ' (' + cMeta.join(', ') + ')' : ''), '', String(r.content).trim());
+      lines.push('', '### Extract (' + (i + 1) + (cMeta.length ? ' · ' + cMeta.join(', ') : '') + ')', '', demoteMarkdownHeadings(String(r.content).trim(), 3), '', '---');
     }
   }
 

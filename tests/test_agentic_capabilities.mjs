@@ -504,6 +504,15 @@ const readableEsc = fetchMod.namespace.formatReadableOutput({
   links: [{ title: 'A [B]', url: 'https://example.org/Path_(1)' }]
 });
 assert.ok(readableEsc.includes('[A \\[B\\]](https://example.org/Path_%281%29)'), 'formatReadableOutput escapes link brackets and URL parens');
+const searchMd = fetchMod.namespace.formatReadableSearch({
+  query: 'test',
+  engine: 'ddg',
+  result_count: 1,
+  duck_assist: { summary: 'Concise answer', sources: [{ title: 'Wiki', url: 'https://en.wikipedia.org/wiki/Test' }], untrusted: true },
+  results: [{ url: 'https://example.org', title: 'Example', content: '# Inner Title\n\n## Sub\n\nBody text.', content_chars: 30 }]
+});
+assert.ok(!searchMd.includes('[object Object]') && searchMd.includes('Concise answer'), 'formatReadableSearch renders duck_assist.summary object cleanly');
+assert.ok(searchMd.includes('#### Inner Title') && searchMd.includes('##### Sub'), 'formatReadableSearch demotes extract headings');
 
 // 7. Full DuckDuckGo SPA features: rich extras (duck_assist, infobox, related_queries, did_you_mean),
 //    #more-results in-tab pagination for max_results > 10, Full DDG News vertical (iar=news), and tab cleanup on failure

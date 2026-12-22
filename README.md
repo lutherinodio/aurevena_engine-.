@@ -1,7 +1,7 @@
 
 # Aurevena Search
 
-Keyless web/news search, clean Markdown/PDF/YouTube reading, domain safety checks, `MiniLM-L6` INT8 geometric semantic reranking & orthogonal DPP distillation, `~27 KB` pure-NumPy/JS char/word n-gram `LogisticRegression` filtering, runtime user customization (`customize`), query-guard & topic-control MCP plugin + local Python bridge (`v1.32.3`).
+Keyless web/news search, clean Markdown/PDF/YouTube reading, domain safety checks, `MiniLM-L6` INT8 geometric semantic reranking & orthogonal DPP distillation, `~27 KB` pure-NumPy/JS char/word n-gram `LogisticRegression` filtering, runtime user customization (`customize`), query-guard & topic-control MCP plugin + local Python bridge (`v1.32.4`).
 
 > **Development Note**: Built by AI agents and configured on the host by a human maintainer. Core workflows currently function, though not every file has been audited line by line and parts remain experimental. Report any bugs or issues directly on [GitHub Issues](https://github.com/lutherinodio/search-engine/issues) or via `dispatch`.
 >
