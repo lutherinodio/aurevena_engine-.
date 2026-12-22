@@ -10,8 +10,9 @@ import {
   cachePut,
   engineGap,
   fetchWithTimeout,
-  normalizeUrl,
   hostOf,
+  normalizeUrl,
+  readCappedResponseBody,
   serializeByHost,
   sleep
 } from './lib/net.js';
@@ -35,6 +36,7 @@ import {
   codeRepoSlug,
   dedupeTitleKey,
   distillLongQuery,
+  domainBrandBase,
   filterByCoreTokens,
   normalizeQueryText,
   parseQueryParts,
@@ -42,7 +44,6 @@ import {
   registrableDomain,
   shannonEntropy,
   stripSearchOperators,
-  tokenMatchesText,
   validateSearchQuery,
   verifyRedirects
 } from './lib/query-guard.js';
@@ -122,6 +123,7 @@ function consoleLine(code, detail, remediation, severity) {
 // Human-readable twin of the machine line: what happened, why, do this next.
 // Agents grep SE[code]; people read the block below it.
 const HUMAN_ANOMALY = {
+  'empty': 'the query had no readable text',
   'under-specified': 'the query was too short or generic to search meaningfully',
   'filler-drowned': 'the query was mostly polite padding with no clear subject',
   'keyboard-walk': 'the text looked like accidental keyboard mashing',
@@ -139,8 +141,20 @@ const HUMAN_ANOMALY = {
   'fragment-noise': 'scattered single letters and fragments',
   'sparse-cjk': 'the CJK phrase was too short to search',
   'raw-url': 'that was a URL, not a search query',
-  'topic-blocked': 'the query violated the active topic-control policy'
+  'topic-blocked': 'the query violated the active topic-control policy',
+  'semantic-guard': 'the query matched semantic spam or prompt-injection patterns'
 };
+
+const storageOpQueues = new Map();
+function queueStorageOp(key, fn) {
+  const prev = storageOpQueues.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  const cleanup = next.catch(() => {}).finally(() => {
+    if (storageOpQueues.get(key) === cleanup) storageOpQueues.delete(key);
+  });
+  storageOpQueues.set(key, cleanup);
+  return next;
+}
 
 function readableBlock(code, msg, ctxQuery) {
   const m = String(msg || '');
@@ -812,13 +826,15 @@ export async function executeSearch(args, validatedQuery) {
         if (rr && rr.ok && Array.isArray(rr.scores) && rr.scores.length === unflaggedIdx.length) {
           // triple bank: passive training data for future domain fine-tuning
           // (labels come later from evidence, never from the model itself)
-          try {
-            const to = await chrome.storage.local.get('se|triples');
-            const bank = to && Array.isArray(to['se|triples']) ? to['se|triples'] : [];
-            bank.push({ q: query.slice(0, 200), t: texts.map(x => x.slice(0, 120)), s: rr.scores, ts: Date.now() });
-            if (bank.length > 2000) bank.splice(0, bank.length - 2000);
-            await chrome.storage.local.set({ 'se|triples': bank });
-          } catch (e) { /* bank is best-effort */ }
+          queueStorageOp('se|triples', async () => {
+            try {
+              const to = await chrome.storage.local.get('se|triples');
+              const bank = to && Array.isArray(to['se|triples']) ? to['se|triples'] : [];
+              bank.push({ q: query.slice(0, 200), t: texts.map(x => x.slice(0, 120)), s: rr.scores, ts: Date.now() });
+              if (bank.length > 2000) bank.splice(0, bank.length - 2000);
+              await chrome.storage.local.set({ 'se|triples': bank });
+            } catch (e) { /* bank is best-effort */ }
+          }).catch(() => {});
           // in-place permutation of the unflagged slots only: flagged rows keep
           // their demoted tail, local-page rows keep their pinned head position
           const scoredRows = unflaggedIdx
@@ -1134,6 +1150,10 @@ export async function toolFetchPage(args) {
   const query = args && typeof args.query === 'string' ? args.query.trim().slice(0, 200) : '';
   const includeLinks = !!(args && args.include_links === true);
   const rawFormat = args ? args.format : undefined;
+  if (rawFormat !== undefined && rawFormat !== null && rawFormat !== ''
+      && rawFormat !== 'readable' && rawFormat !== 'auto' && rawFormat !== 'text' && rawFormat !== 'markdown') {
+    throw new Error('invalid argument: format must be readable, auto, text, or markdown');
+  }
   const readableMode = rawFormat === undefined || rawFormat === null || rawFormat === '' || rawFormat === 'readable';
   const format = rawFormat === 'text' ? 'text' : (rawFormat === 'markdown' || readableMode ? 'markdown' : 'auto');
   const save = !!(args && args.save === true);
@@ -1143,8 +1163,8 @@ export async function toolFetchPage(args) {
   const saveDir = args && typeof args.save_dir === 'string' && args.save_dir.trim()
     ? args.save_dir.trim().slice(0, 300)
     : '~/fetched-pages';
-  if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(saveDir)) {
-    throw new Error('invalid argument: save_dir must not contain .. segments');
+  if (saveDir.includes('\\') || /(?:^|\/)\.\.(?:\/|$)/.test(saveDir)) {
+    throw new Error('invalid argument: save_dir must use clean forward-slash paths without .. or \\');
   }
   const saveDirAllowed = (saveDir === '~' || saveDir.startsWith('~/') || saveDir === '/sdcard' || saveDir.startsWith('/sdcard/'))
     && !/^~\/\./.test(saveDir)
@@ -1225,8 +1245,8 @@ export async function toolCheckX(args) {
     try {
       postDoc = await fetchXStatus(statusTarget);
     } catch (e) {
-      // direct extraction failing must not abort check_x — the rendered-tab
-      // and news-mentions fallbacks below exist for exactly this case
+      // direct extraction failing must not abort pulse — rendered-tab
+      // and news-mentions fallbacks below handle account/topic lookups
       console.warn('search-engine: x direct extraction failed: ' + (e && e.message ? e.message : String(e)));
       postDoc = null;
     }
@@ -1294,14 +1314,12 @@ function buildIssueFallbackUrl(report, repo) {
   return 'https://github.com/' + cleanRepo + '/issues/new?title=' + encodeURIComponent(title) + '&body=' + encodeURIComponent(body);
 }
 
-// Local pages corpus indexing & recall moved to ./lib/corpus.js.
-
 // --- flag classifier (decision model) ---------------------------------------
-// Features are extracted in JS, labels come from the heuristic flags +
+// Features are extracted in JS, labels come from heuristic flags and owner
 // distrust entries (never from the model itself — no self-training loop),
-// training runs numpy-side in the se-bridge venv, and inference is a pure-JS
-// sigmoid dot-product: 0ms, no bridge call at search time. The model only
-// ADDS an observational ml-suspect flag; it never demotes on its own.
+// pure-JS classifier training runs locally via clf-train.js, and inference is a
+// pure-JS sigmoid dot-product: 0ms, no bridge call at search time. The model
+// only adds an observational ml-suspect flag; it never demotes on its own.
 const CLF_STORE = 'se|clf';
 const CLF_MODEL_STORE = 'se|clfmodel';
 const CLF_MAX_ROWS = 500;
@@ -1321,22 +1339,28 @@ const SUSPECT_SEMANTIC_QUERY_RE = /(?:ignore\s+(?:previous|all|prior)|(?:disrega
 const recentQueryTimes = [];
 
 function aeMse(x, ae) {
-  if (!ae || !Array.isArray(ae.w1) || !Array.isArray(ae.w2) || !Array.isArray(ae.mean) || !Array.isArray(ae.std)) return 0;
-  const dim = Math.min(x.length, ae.dim || x.length);
-  const hid = Array.isArray(ae.b1) ? ae.b1.length : 0;
+  if (!ae || !Array.isArray(x) || !Array.isArray(ae.w1) || !Array.isArray(ae.w2) || !Array.isArray(ae.mean) || !Array.isArray(ae.std) || !Array.isArray(ae.b2)) return 0;
+  const dim = Math.min(x.length, ae.dim || x.length, ae.mean.length, ae.std.length, ae.w1.length, ae.b2.length);
+  const hid = Array.isArray(ae.b1) ? Math.min(ae.b1.length, ae.w2.length) : 0;
   if (!dim || !hid) return 0;
   const xn = new Array(dim);
   for (let i = 0; i < dim; i++) xn[i] = (x[i] - ae.mean[i]) / (ae.std[i] || 1);
   const h = new Array(hid);
   for (let j = 0; j < hid; j++) {
-    let s = ae.b1[j];
-    for (let i = 0; i < dim; i++) s += xn[i] * ae.w1[i][j];
+    let s = Number(ae.b1[j]) || 0;
+    for (let i = 0; i < dim; i++) {
+      const row = ae.w1[i];
+      if (Array.isArray(row)) s += xn[i] * (Number(row[j]) || 0);
+    }
     h[j] = Math.tanh(s);
   }
   let sq = 0;
   for (let i = 0; i < dim; i++) {
-    let s = ae.b2[i];
-    for (let j = 0; j < hid; j++) s += h[j] * ae.w2[j][i];
+    let s = Number(ae.b2[i]) || 0;
+    for (let j = 0; j < hid; j++) {
+      const row = ae.w2[j];
+      if (Array.isArray(row)) s += h[j] * (Number(row[i]) || 0);
+    }
     const d = s - xn[i];
     sq += d * d;
   }
@@ -1408,47 +1432,51 @@ async function checkQueryMlGuards(query, nowMs) {
 async function recordQueryClf(query, label, nowMs) {
   const q = String(query || '').trim();
   if (!q) return;
-  let data = null;
-  try {
-    const obj = await chrome.storage.local.get(QCLF_STORE);
-    data = obj && obj[QCLF_STORE] && typeof obj[QCLF_STORE] === 'object' ? obj[QCLF_STORE] : { rows: [], trainedCount: 0 };
-  } catch (e) { data = { rows: [], trainedCount: 0 }; }
-  if (!Array.isArray(data.rows)) data.rows = [];
-  const normQ = q.toLowerCase();
-  if (data.rows.some(r => r && r.q === normQ && r.y === label)) return;
-  if (data.rows.length >= QCLF_MAX_ROWS) data.rows.shift();
-  data.rows.push({ q: normQ, x: queryFeatures(q, nowMs), y: label, t: nowMs });
-  const delta = data.rows.length - (data.trainedCount || 0);
-  if (data.rows.length >= QCLF_TRAIN_MIN_ROWS && delta >= QCLF_RETRAIN_DELTA) {
+  return queueStorageOp(QCLF_STORE, async () => {
+    let data = null;
     try {
-      const aeRes = trainClassifierLocal(data.rows.map(r => ({ x: r.x, y: r.y })), 'ae');
-      const fitRes = await bridgeRequest('/guard/fit', {
-        rows: data.rows.slice(-128).map(r => ({ q: r.q, y: r.y }))
-      }, 15000);
-      const nextModel = {
-        ae: (aeRes && aeRes.ae) || null,
-        clean_centroid: (fitRes && fitRes.clean_centroid) || null,
-        head: (fitRes && fitRes.head) || null
-      };
-      if (nextModel.ae || nextModel.clean_centroid) {
-        await chrome.storage.local.set({
-          [QCLF_MODEL_STORE]: nextModel,
-          [QCLF_STORE]: { rows: data.rows, trainedCount: data.rows.length }
-        });
-        return;
-      }
-    } catch (e) { /* retrain on next batch */ }
-  }
-  try { await chrome.storage.local.set({ [QCLF_STORE]: { rows: data.rows, trainedCount: data.trainedCount || 0 } }); } catch (e) { /* ignore */ }
+      const obj = await chrome.storage.local.get(QCLF_STORE);
+      data = obj && obj[QCLF_STORE] && typeof obj[QCLF_STORE] === 'object' ? obj[QCLF_STORE] : { rows: [], trainedCount: 0 };
+    } catch (e) { data = { rows: [], trainedCount: 0 }; }
+    if (!Array.isArray(data.rows)) data.rows = [];
+    const normQ = q.toLowerCase();
+    if (data.rows.some(r => r && r.q === normQ && r.y === label)) return;
+    while (data.rows.length >= QCLF_MAX_ROWS) data.rows.shift();
+    data.rows.push({ q: normQ, x: queryFeatures(q, nowMs), y: label, t: nowMs });
+    const delta = data.rows.length - (data.trainedCount || 0);
+    if (data.rows.length >= QCLF_TRAIN_MIN_ROWS && delta >= QCLF_RETRAIN_DELTA) {
+      try {
+        const aeRes = trainClassifierLocal(data.rows.map(r => ({ x: r.x, y: r.y })), 'ae');
+        const fitRes = await bridgeRequest('/guard/fit', {
+          rows: data.rows.slice(-128).map(r => ({ q: r.q, y: r.y }))
+        }, 15000);
+        const nextModel = {
+          ae: (aeRes && aeRes.ae) || null,
+          clean_centroid: (fitRes && fitRes.clean_centroid) || null,
+          head: (fitRes && fitRes.head) || null
+        };
+        if (nextModel.ae || nextModel.clean_centroid) {
+          await chrome.storage.local.set({
+            [QCLF_MODEL_STORE]: nextModel,
+            [QCLF_STORE]: { rows: data.rows, trainedCount: data.rows.length }
+          });
+          return;
+        }
+      } catch (e) { /* retrain on next batch */ }
+    }
+    try { await chrome.storage.local.set({ [QCLF_STORE]: { rows: data.rows, trainedCount: data.trainedCount || 0 } }); } catch (e) { /* ignore */ }
+  });
 }
 
 function resultFeatures(r, query) {
   try {
+    if (!r || typeof r.url !== 'string') return null;
     const u = new URL(r.url);
     const host = u.hostname.toLowerCase().replace(/^www\./, '');
     const reg = registrableDomain(host);
-    const regBase = reg.replace(/\.[a-z0-9]+$/, '');
-    const qToks = query.toLowerCase().match(/[a-z0-9]{4,}|[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]{2,}/g) || [];
+    const regBase = domainBrandBase(reg);
+    const qLow = String(query || '').toLowerCase();
+    const qToks = qLow.match(/[a-z0-9]{4,}|[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]{2,}/g) || [];
     const slug = u.pathname.toLowerCase();
     const title = String(r.title || '');
     const snippet = String(r.snippet || '');
@@ -1464,7 +1492,7 @@ function resultFeatures(r, query) {
       snippet && title && snippet.toLowerCase().startsWith(title.toLowerCase().slice(0, 30)) ? 1 : 0,
       (title.match(/\s*[|•·—]\s*/g) || []).length >= 3 ? 1 : 0,
       Math.max(0, host.split('.').length - 2),
-      (query.toLowerCase().includes(reg) || query.toLowerCase().includes(regBase)) ? 1 : 0
+      (qLow.includes(reg) || (regBase && qLow.includes(regBase))) ? 1 : 0
     ];
     return f;
   } catch (e) { return null; }
@@ -1479,54 +1507,61 @@ function clfLabel(r) {
 }
 
 async function collectClfRows(results, query) {
-  let data = null;
-  try {
-    const obj = await chrome.storage.local.get(CLF_STORE);
-    data = obj && obj[CLF_STORE] && typeof obj[CLF_STORE] === 'object' ? obj[CLF_STORE] : { rows: [], trainedCount: 0 };
-  } catch (e) { data = { rows: [], trainedCount: 0 }; }
-  if (!Array.isArray(data.rows)) data.rows = [];
-  const seen = new Set(data.rows.map(row => row.u));
-  let added = 0;
-  for (const r of results) {
-    if (added >= 8 || data.rows.length >= CLF_MAX_ROWS) break;
-    if (seen.has(r.url)) continue;
-    if (Array.isArray(r.flags) && r.flags.some(f => typeof f === 'string' && (f.startsWith('ml-suspect') || f.startsWith('ml-anomaly')))) continue;
-    const x = resultFeatures(r, query);
-    if (!x) continue;
-    data.rows.push({ u: r.url, x: x, y: clfLabel(r), t: Date.now() });
-    seen.add(r.url);
-    added++;
-  }
-  let trained = false;
-  const delta = data.rows.length - (data.trainedCount || 0);
-  if (data.rows.length >= CLF_TRAIN_MIN_ROWS && delta >= CLF_RETRAIN_DELTA) {
+  return queueStorageOp(CLF_STORE, async () => {
+    let data = null;
     try {
-      const trained_model = trainClassifierLocal(data.rows.map(row => ({ x: row.x, y: row.y })));
-      if (trained_model && (Array.isArray(trained_model.models) || trained_model.ae)) {
-        await chrome.storage.local.set({
-          [CLF_MODEL_STORE]: { classes: trained_model.classes || [], models: trained_model.models || [], ae: trained_model.ae || null, dim: trained_model.dim },
-          [CLF_STORE]: { rows: data.rows, trainedCount: data.rows.length }
-        });
-        data.trainedCount = data.rows.length;
-        trained = true;
-      }
-    } catch (e) { /* train next round */ }
-  } else {
-    try { await chrome.storage.local.set({ [CLF_STORE]: { rows: data.rows, trainedCount: data.trainedCount || 0 } }); } catch (e) { /* ignore */ }
-  }
-  return { data: data, trained: trained };
+      const obj = await chrome.storage.local.get(CLF_STORE);
+      data = obj && obj[CLF_STORE] && typeof obj[CLF_STORE] === 'object' ? obj[CLF_STORE] : { rows: [], trainedCount: 0 };
+    } catch (e) { data = { rows: [], trainedCount: 0 }; }
+    if (!Array.isArray(data.rows)) data.rows = [];
+    const seen = new Set(data.rows.map(row => row && row.u));
+    let added = 0;
+    for (const r of results) {
+      if (added >= 8) break;
+      if (!r || !r.url || seen.has(r.url)) continue;
+      if (Array.isArray(r.flags) && r.flags.some(f => typeof f === 'string' && (f.startsWith('ml-suspect') || f.startsWith('ml-anomaly')))) continue;
+      const x = resultFeatures(r, query);
+      if (!x) continue;
+      // Slide the window cleanly so retraining never stalls permanently at CLF_MAX_ROWS.
+      while (data.rows.length >= CLF_MAX_ROWS) data.rows.shift();
+      data.rows.push({ u: r.url, x: x, y: clfLabel(r), t: Date.now() });
+      seen.add(r.url);
+      added++;
+    }
+    let trained = false;
+    const delta = data.rows.length - (data.trainedCount || 0);
+    if (data.rows.length >= CLF_TRAIN_MIN_ROWS && delta >= CLF_RETRAIN_DELTA) {
+      try {
+        const trained_model = trainClassifierLocal(data.rows.map(row => ({ x: row.x, y: row.y })));
+        if (trained_model && (Array.isArray(trained_model.models) || trained_model.ae)) {
+          await chrome.storage.local.set({
+            [CLF_MODEL_STORE]: { classes: trained_model.classes || [], models: trained_model.models || [], ae: trained_model.ae || null, dim: trained_model.dim },
+            [CLF_STORE]: { rows: data.rows, trainedCount: data.rows.length }
+          });
+          data.trainedCount = data.rows.length;
+          trained = true;
+        }
+      } catch (e) { /* train next round */ }
+    } else {
+      try { await chrome.storage.local.set({ [CLF_STORE]: { rows: data.rows, trainedCount: data.trainedCount || 0 } }); } catch (e) { /* ignore */ }
+    }
+    return { data: data, trained: trained };
+  });
 }
 
 function applyClf(results, model, query) {
   if (!model || (!Array.isArray(model.models) && !model.ae)) return;
   for (const r of results) {
-    if (Array.isArray(r.flags) && r.flags.length > 0) continue;
+    if (!r || (Array.isArray(r.flags) && r.flags.length > 0)) continue;
     const x = resultFeatures(r, query || '');
     if (!x) continue;
     let best = null;
     for (const m of (model.models || [])) {
+      if (!m || !Array.isArray(m.w) || typeof m.b !== 'number') continue;
       let z = m.b;
       for (let i = 0; i < Math.min(x.length, m.w.length); i++) z += x[i] * m.w[i];
+      if (z > 30) z = 30;
+      else if (z < -30) z = -30;
       const p = 1 / (1 + Math.exp(-z));
       if (!best || p > best.p) best = { cls: m.cls, p: p };
     }
@@ -1658,10 +1693,16 @@ export async function toolReportIssue(args) {
   const target = kind === 'other'
     ? (args && typeof args.target === 'string' ? args.target.slice(0, 300) : '')
     : requireString(args, 'target', 3, 300).trim();
+  if (kind === 'engine') {
+    const engNorm = target.toLowerCase();
+    const engKey = engNorm === 'ddg-browser' ? 'ddg' : engNorm;
+    if (!KNOWN_ENGINES.includes(engKey)) {
+      throw new Error('invalid argument: unknown engine target "' + target + '" (known: ' + KNOWN_ENGINES.join(', ') + ')');
+    }
+  }
   const detail = args && typeof args.detail === 'string' ? args.detail.slice(0, 500) : '';
 
-  // Editorial trust labels are privileged: they move ranking state, so a bare
-  // arg no longer flips them — agents must plan and paste a console command.
+  // Trust labels are owner-managed via ~/.search-engine/distrust.json.
   const trust = args && typeof args.trust === 'string' ? args.trust.toLowerCase() : '';
   if (trust === 'distrust' || trust === 'restore') {
     throw new Error('invalid argument: trust labels are owner-managed via ~/.search-engine/distrust.json (the trust argument is not accepted)');
@@ -1690,7 +1731,7 @@ export async function toolReportIssue(args) {
       } else if (kind === 'site') {
         const u = assertPublicUrl(withScheme(target));
         const resp = await fetchWithTimeout(u.href, {}, 12000);
-        const body = await resp.text();
+        const body = await readCappedResponseBody(resp, u.href);
         const waf = !!(resp.headers.get('x-amzn-waf-action') || '').trim();
         const emptyChallenge = resp.status === 202 || waf || (resp.ok && body.trim().length === 0 && resp.status !== 204);
         const ok = resp.ok && !emptyChallenge;
@@ -1736,7 +1777,6 @@ export async function toolReportIssue(args) {
     verified = 'not-reproduced';
   }
 
-  const reports = await loadReports();
   const report = {
     id: 'r' + Date.now().toString(36),
     time: Date.now(),
@@ -1745,8 +1785,11 @@ export async function toolReportIssue(args) {
     detail: detail,
     verification: { status: verified, attempts: attempts }
   };
-  reports.unshift(report);
-  await saveReports(reports);
+  await queueStorageOp(REPORT_STORE, async () => {
+    const reports = await loadReports();
+    reports.unshift(report);
+    await saveReports(reports);
+  });
 
   let issueRes = null;
   try {
@@ -1787,44 +1830,56 @@ const DISTRUST_OWNER_PATH = '~/.search-engine/distrust.json';
 const DISTRUST_TTL_MS = 180 * 864e5;
 let distrustCache = null;
 let distrustCacheAt = 0;
+let distrustPending = null;
 
 async function getDistrust() {
   if (distrustCache && Date.now() - distrustCacheAt < 300000) return distrustCache;
-  let map = {};
-  try {
-    const obj = await chrome.storage.local.get(DISTRUST_STORE);
-    const stored = obj && obj[DISTRUST_STORE] && typeof obj[DISTRUST_STORE] === 'object' ? obj[DISTRUST_STORE] : {};
-    const cutoff = Date.now() - DISTRUST_TTL_MS;
-    let changed = false;
-    for (const k of Object.keys(stored)) {
-      if (!stored[k] || typeof stored[k].time !== 'number' || stored[k].time < cutoff) {
-        delete stored[k];
-        changed = true;
+  if (distrustPending) return distrustPending;
+  distrustPending = (async () => {
+    const map = Object.create(null);
+    try {
+      const obj = await chrome.storage.local.get(DISTRUST_STORE);
+      const stored = obj && obj[DISTRUST_STORE] && typeof obj[DISTRUST_STORE] === 'object' ? obj[DISTRUST_STORE] : {};
+      const cutoff = Date.now() - DISTRUST_TTL_MS;
+      let changed = false;
+      for (const k of Object.keys(stored)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        if (!stored[k] || typeof stored[k].time !== 'number' || stored[k].time < cutoff) {
+          delete stored[k];
+          changed = true;
+        } else {
+          map[k] = stored[k];
+        }
       }
-    }
-    if (changed) await chrome.storage.local.set({ [DISTRUST_STORE]: stored });
-    map = Object.assign({}, stored);
-  } catch (e) { map = {}; }
-  try {
-    if (chrome.antigem && typeof chrome.antigem.readFile === 'function') {
-      const raw = await chrome.antigem.readFile({ path: DISTRUST_OWNER_PATH, encoding: 'utf8' });
-      const ownerMap = JSON.parse(String(raw || ''));
-      if (ownerMap && typeof ownerMap === 'object' && !Array.isArray(ownerMap)) {
-        Object.assign(map, ownerMap);
+      if (changed) await chrome.storage.local.set({ [DISTRUST_STORE]: stored });
+    } catch (e) { /* keep map empty */ }
+    try {
+      if (chrome.antigem && typeof chrome.antigem.readFile === 'function') {
+        const raw = await chrome.antigem.readFile({ path: DISTRUST_OWNER_PATH, encoding: 'utf8' });
+        const ownerMap = JSON.parse(String(raw || ''));
+        if (ownerMap && typeof ownerMap === 'object' && !Array.isArray(ownerMap)) {
+          for (const k of Object.keys(ownerMap)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+            map[k] = ownerMap[k];
+          }
+        }
       }
-    }
-  } catch (e) { /* optional owner distrust list */ }
-  distrustCache = map;
-  distrustCacheAt = Date.now();
-  return distrustCache;
+    } catch (e) { /* optional owner distrust list */ }
+    distrustCache = map;
+    distrustCacheAt = Date.now();
+    return distrustCache;
+  })().finally(() => { distrustPending = null; });
+  return distrustPending;
 }
 
 function applyDistrust(results, trustMap) {
+  if (!trustMap || !Array.isArray(results)) return results;
   for (const r of results) {
+    if (!r || typeof r.url !== 'string') continue;
     let host = '';
     try { host = new URL(r.url).hostname; } catch (e) { continue; }
     const reg = registrableDomain(host);
-    const entry = trustMap[reg];
+    const entry = Object.prototype.hasOwnProperty.call(trustMap, reg) ? trustMap[reg] : null;
     if (entry) {
       r.flags = r.flags || [];
       // idempotent: re-assessed/re-stamped result objects must not collect
@@ -1841,7 +1896,7 @@ function applyDistrust(results, trustMap) {
 // flag-free unless flagged_count/flags say otherwise.
 function stripEmptyFlags(results) {
   for (const r of results) {
-    if (Array.isArray(r.flags) && r.flags.length === 0) delete r.flags;
+    if (r && Array.isArray(r.flags) && r.flags.length === 0) delete r.flags;
   }
   return results;
 }
@@ -1855,7 +1910,8 @@ function dedupeNearTitles(results) {
   const seenUrls = new Set();
   const toks = r => (r.title || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w.length > 2);
   for (const r of results) {
-    const uKey = r && r.url ? normalizeUrl(r.url) : '';
+    if (!r) continue;
+    const uKey = r.url ? normalizeUrl(r.url) : '';
     if (uKey && seenUrls.has(uKey)) continue;
     const sig = dedupeTitleKey(r);
     if (sig && seenSigs.has(sig)) continue;
@@ -1863,29 +1919,26 @@ function dedupeNearTitles(results) {
     const host = registrableDomain(hostOf(r.publisher_url || r.url));
     const slug = codeRepoSlug(r.url);
     const isDup = kept.some(k => {
-      if (slug) {
-        const kSlug = codeRepoSlug(k.url);
-        if (kSlug && kSlug !== slug) return false;
-      }
-      const sameHost = registrableDomain(hostOf(k.publisher_url || k.url)) === host;
-      const kt = toks(k);
-      const minLen = Math.min(rt.length, kt.length);
+      if (slug && k.slug && k.slug !== slug) return false;
+      const sameHost = k.host === host;
+      const minLen = Math.min(rt.length, k.toks.length);
       if (minLen < 5) return false;
-      const inter = rt.filter(w => kt.includes(w)).length;
+      let inter = 0;
+      for (const w of rt) if (k.tokSet.has(w)) inter++;
       const ratio = inter / minLen;
       return sameHost ? ratio >= 0.80 : ratio >= 0.85;
     });
     if (!isDup) {
       if (uKey) seenUrls.add(uKey);
       if (sig) seenSigs.add(sig);
-      kept.push(r);
+      kept.push({ r, toks: rt, tokSet: new Set(rt), host, slug });
     }
   }
-  return kept;
+  return kept.map(x => x.r);
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.type !== 'mcp_tool_call') return;
+  if (!message || typeof message !== 'object' || message.type !== 'mcp_tool_call') return;
   (async () => {
     switch (message.tool) {
       case 'scout': return await toolSearch(message.args || {});

@@ -527,4 +527,31 @@ await assert.rejects(
 );
 assert.equal(Object.keys(ddgTabs).length, 0, 'all DDG tabs closed after happy-path and failing searches');
 
+// 8. worker.js validation & sliding-window clf checks
+await assert.rejects(
+  () => callTool('read', { url: 'https://api.example.org/status.json', format: 'html' }),
+  /invalid argument: format must be readable, auto, text, or markdown/
+);
+await assert.rejects(
+  () => callTool('read', { url: 'https://api.example.org/status.json', save: true, save_dir: '~\\evil' }),
+  /save_dir/
+);
+await assert.rejects(
+  () => callTool('dispatch', { action: 'report', kind: 'engine', target: 'nonexistent-engine' }),
+  /unknown engine target/
+);
+await assert.rejects(
+  () => callTool('scout', { query: '---' }),
+  /the query had no readable text/
+);
+
+const fakeVec = Array(12).fill(0.1);
+storageData['se|clf'] = {
+  rows: Array.from({ length: 500 }, (_, i) => ({ u: `https://seed-${i}.example.org/a`, x: fakeVec, y: i < 200 ? 'storefront-blog' : 'clean', t: i })),
+  trainedCount: 495
+};
+await callTool('scout', { query: 'typescript schema validation sliding clf', engines: ['npm'] });
+const clfAfter = storageData['se|clf'];
+assert.ok(clfAfter && clfAfter.rows.length <= 500 && clfAfter.rows.some(r => r && r.u && r.u.includes('npmjs.com')), 'se|clf slides past 500 rows instead of stalling');
+
 console.log('ALL_AGENTIC_CAPABILITIES_TESTS_PASSED');
