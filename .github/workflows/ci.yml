@@ -32,5 +32,5 @@ jobs:
         run: |
           for t in tests/test_*.mjs; do
             echo "=== $t ==="
-            node --experimental-vm-modules "$t"
+            node --experimental-vm-modules --no-warnings "$t"
           done

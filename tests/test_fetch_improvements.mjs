@@ -192,7 +192,7 @@ assert.equal(bridgeFetchCalls.length, 1);
 bridgePdfCalls = [];
 const pdfDoc = await callTool('read', { url: 'https://gated.example.com/paper.pdf', format: 'auto' });
 assert.equal(pdfDoc.source, 'python-pdf');
-console.log("T3 OK"); assert.equal(pdfDoc.title, 'Recovered PDF');
+assert.equal(pdfDoc.title, 'Recovered PDF');
 assert.equal(bridgePdfCalls.length, 1);
 
 // 4. CAPTCHA gate returned by /fetch is still rejected honestly

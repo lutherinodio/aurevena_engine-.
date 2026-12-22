@@ -12,8 +12,15 @@ let lastGoogleTabUrl = '';
 let lastDdgTabUrl = '';
 let messageHandler = null;
 
+const capturedWarns = [];
+const sandboxConsole = {
+  ...console,
+  warn: (...args) => capturedWarns.push(args.map(String).join(' ')),
+  error: (...args) => capturedWarns.push(args.map(String).join(' '))
+};
+
 const sandbox = {
-  console, setTimeout, clearTimeout, setInterval, clearInterval,
+  console: sandboxConsole, setTimeout, clearTimeout, setInterval, clearInterval,
   URL, URLSearchParams, TextEncoder, TextDecoder, Blob, FormData,
   Request, Response, Headers, AbortController, AbortSignal,
   crypto: webcrypto, performance, structuredClone, atob, btoa,
@@ -127,6 +134,11 @@ const sandbox = {
         status: 200, headers: { 'content-type': 'text/html' }
       });
     }
+    if (u.startsWith('https://www.bing.com/search')) {
+      return new Response(`<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>Bing</title></channel></rss>`, {
+        status: 200, headers: { 'content-type': 'application/rss+xml' }
+      });
+    }
     throw new Error('unexpected fetch: ' + u);
   },
   chrome: {
@@ -158,8 +170,7 @@ const sandbox = {
           tabUrls[77] = lastGoogleTabUrl;
           return { id: 77, status: 'complete', url: lastGoogleTabUrl, title: 'Google Search' };
         }
-        if ((String(url).startsWith('https://duckduckgo.com/') || String(url).startsWith('https://lite.duckduckgo.com/'))
-            && (String(url).includes('reddit.com') || String(url).includes('quora.com'))) {
+        if (String(url).startsWith('https://duckduckgo.com/') || String(url).startsWith('https://lite.duckduckgo.com/')) {
           lastDdgTabUrl = String(url);
           tabUrls[88] = lastDdgTabUrl;
           return { id: 88, status: 'complete', url: lastDdgTabUrl, title: 'DuckDuckGo' };
@@ -193,6 +204,36 @@ const sandbox = {
                   { title: 'Quora - A place to share knowledge and better understand the world', url: 'https://www.quora.com/?share=1', snippet: 'Root homepage junk.' },
                   { title: 'Languages - Quora', url: 'https://www.quora.com/about/languages?share=1', snippet: 'Try refreshing the page, or try again later.' },
                   { title: 'Quora', url: 'https://www.quora.com/Why-is-Python-asyncio-fast?share=1', snippet: 'We would like to show you a description here but the site won\'t allow us.' }
+                ]
+              }
+            }];
+          }
+          if (tabUrl.includes('japan-backrooms-wiki.wikidot.com')) {
+            return [{
+              result: {
+                pageTitle: 'Wikidot Search at DuckDuckGo',
+                results: [
+                  { title: 'Level 5-N', url: 'https://japan-backrooms-wiki.wikidot.com/level-5-n', snippet: 'Danger 5 level entry.' }
+                ]
+              }
+            }];
+          }
+          if (tabUrl.includes('meta.miraheze.org')) {
+            return [{
+              result: {
+                pageTitle: 'Miraheze Search at DuckDuckGo',
+                results: [
+                  { title: 'Miraheze', url: 'https://meta.miraheze.org/wiki/Miraheze', snippet: 'Main meta wiki overview.' }
+                ]
+              }
+            }];
+          }
+          if (tabUrl.includes('heroes.fandom.com')) {
+            return [{
+              result: {
+                pageTitle: 'Heroes Wiki Search at DuckDuckGo',
+                results: [
+                  { title: 'Telepathy | Heroes Wiki', url: 'https://heroes.fandom.com/wiki/Telepathy', snippet: 'Mental ability in the Heroes series.' }
                 ]
               }
             }];
@@ -325,10 +366,13 @@ assert.equal(gRes.related_queries.length, 1);
 assert.equal(gRes.related_queries[0], 'python asyncio gather example');
 assert.ok(Array.isArray(gRes.warnings) && gRes.warnings.some(w => /verification gate/i.test(w)), 'gated /goto link emits explicit warning');
 
+assert.equal(capturedWarns.length, 0, 'unexpected warnings before CAPTCHA test: ' + capturedWarns.join(' | '));
 await assert.rejects(
   () => callTool('scout', { query: 'captcha-sorry verification test', engines: ['google'] }),
   /anti-bot challenge/
 );
+assert.equal(capturedWarns.length, 1);
+assert.match(capturedWarns.pop(), /anti-bot challenge/);
 
 // 7. Localized Fandom /es/wiki/ and wiki.gg pages use MediaWiki API cleanly
 const esFandom = await callTool('read', { url: 'https://heroes.fandom.com/es/wiki/Sylar', format: 'auto' });
@@ -367,4 +411,5 @@ assert.equal(quoraWebHit.title, 'Why is Python asyncio fast?');
 assert.ok(quoraWebHit.snippet.includes('Quora Q&A'));
 assert.ok(!quoraRes.results.some(r => /about\/languages|\?share=1$/i.test(r.url)));
 
+assert.equal(capturedWarns.length, 0, 'unexpected warnings: ' + capturedWarns.join(' | '));
 console.log('ALL_SITE_DISCOVERY_TESTS_PASSED');

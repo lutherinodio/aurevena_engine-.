@@ -15,8 +15,15 @@ const ddgTabs = {};
 const ddgExpanded = {};
 const bingCalls = [];
 
+const capturedWarns = [];
+const sandboxConsole = {
+  ...console,
+  warn: (...args) => capturedWarns.push(args.map(String).join(' ')),
+  error: (...args) => capturedWarns.push(args.map(String).join(' '))
+};
+
 const sandbox = {
-  console, setTimeout, clearTimeout, setInterval, clearInterval,
+  console: sandboxConsole, setTimeout, clearTimeout, setInterval, clearInterval,
   URL, URLSearchParams, TextEncoder, TextDecoder, Blob, FormData,
   Request, Response, Headers, AbortController, AbortSignal,
   crypto: webcrypto, performance, structuredClone, atob, btoa,
@@ -517,14 +524,20 @@ assert.equal(ddgNews.results[0].url, 'https://news.example.org/claude-update');
 assert.match(String(ddgNews.results[0].date || ''), /^\d{4}-\d{2}-\d{2}$/, 'normalizeResultDates stamps ISO date on relative news age');
 assert.equal(bingCalls.length, bingCountBeforeDdg, 'Full DDG handled both queries without unexpected bing-rss fallback');
 
+assert.equal(capturedWarns.length, 0, 'unexpected warnings before negative DDG probes: ' + capturedWarns.join(' | '));
 await assert.rejects(
   () => callTool('scout', { query: 'TabThrowProbe failure check', engines: ['ddg'] }),
   /injected script failure|search failed/
 );
+assert.equal(capturedWarns.length, 1);
+assert.match(capturedWarns.pop(), /injected script failure/);
+
 await assert.rejects(
   () => callTool('scout', { query: 'TabNullProbe failure check', engines: ['ddg'] }),
   /no results|search failed/
 );
+assert.equal(capturedWarns.length, 1);
+assert.match(capturedWarns.pop(), /no results/);
 assert.equal(Object.keys(ddgTabs).length, 0, 'all DDG tabs closed after happy-path and failing searches');
 
 // 8. worker.js validation & sliding-window clf checks
@@ -554,4 +567,5 @@ await callTool('scout', { query: 'typescript schema validation sliding clf', eng
 const clfAfter = storageData['se|clf'];
 assert.ok(clfAfter && clfAfter.rows.length <= 500 && clfAfter.rows.some(r => r && r.u && r.u.includes('npmjs.com')), 'se|clf slides past 500 rows instead of stalling');
 
+assert.equal(capturedWarns.length, 0, 'unexpected warnings: ' + capturedWarns.join(' | '));
 console.log('ALL_AGENTIC_CAPABILITIES_TESTS_PASSED');
