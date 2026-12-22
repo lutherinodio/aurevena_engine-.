@@ -227,6 +227,78 @@
         "type": "object"
       },
       "name": "dispatch"
+    },
+    {
+      "description": "Modify persistent user preferences (default_max_results, default_lang, default_format, default_save_dir, default_distill, default_exclude_engines, enable_local_recall, enable_rerank) surviving repo updates, or inspect/prune local corpus pages and ML state. Never alters host security files (policy.json, distrust.json, bridge.json).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "default": "get",
+            "enum": [
+              "get",
+              "set",
+              "reset",
+              "corpus_list",
+              "corpus_forget",
+              "corpus_clear",
+              "ml_stats",
+              "ml_reset"
+            ],
+            "type": "string"
+          },
+          "prefs": {
+            "additionalProperties": false,
+            "properties": {
+              "default_distill": {
+                "type": "boolean"
+              },
+              "default_exclude_engines": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              "default_format": {
+                "enum": [
+                  "readable",
+                  "auto",
+                  "text",
+                  "markdown"
+                ],
+                "type": "string"
+              },
+              "default_lang": {
+                "maxLength": 8,
+                "type": "string"
+              },
+              "default_max_results": {
+                "maximum": 20,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "default_save_dir": {
+                "maxLength": 300,
+                "type": "string"
+              },
+              "enable_local_recall": {
+                "type": "boolean"
+              },
+              "enable_rerank": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "url": {
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "customize"
     }
   ],
   "name": "Aurevena Search",
@@ -236,5 +308,5 @@
     "scripting",
     "antigemFiles"
   ],
-  "version": "1.31.1"
+  "version": "1.32.0"
 }

@@ -1,6 +1,8 @@
 // Pure-JS signed char/word n-gram + L2-regularized LogisticRegression classifier
 // matching geometric/ngram_head/ngram_logreg.py bit-for-bit on hashing & int8 decoding.
 
+import { sigmoid } from '../../clf-train.js';
+
 export const DEFAULT_DIM = 4096;
 const TOKEN_RE = /[a-z0-9_]+|[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+/g;
 const CJK_RE = /^[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+$/;
@@ -133,9 +135,7 @@ export function trainNgramLogreg(texts, labels, {
         const xr = X[r];
         let z = b;
         for (let j = 0; j < dim; j++) if (xr[j] !== 0) z += xr[j] * w[j];
-        if (z > 30) z = 30;
-        else if (z < -30) z = -30;
-        const p = 1.0 / (1.0 + Math.exp(-z));
+        const p = sigmoid(z);
         const sw = y[r] > 0.5 ? posW : 1.0;
         const err = (p - y[r]) * sw;
         gb += err;
@@ -196,9 +196,7 @@ export function predictNgramLogreg(model, texts) {
       let z = h.b;
       const w = h.w;
       for (let j = 0; j < dim; j++) if (x[j] !== 0) z += x[j] * w[j];
-      if (z > 30) z = 30;
-      else if (z < -30) z = -30;
-      row[cls] = Number((1.0 / (1.0 + Math.exp(-z))).toFixed(5));
+      row[cls] = Number(sigmoid(z).toFixed(5));
     }
     return row;
   });

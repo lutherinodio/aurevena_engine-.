@@ -60,7 +60,9 @@ Security guarantees:
   1. Open **App plugins -> Repositories**, enter `lutherinodio/search-engine` in **GitHub repository**, tap **Add repository**, then tap **Install** on **Aurevena Search**.
   2. Toggle **Aurevena Search** **On** and enable it in each agent's **MCP settings**.
   3. Copy `extension/data/hagezi-multi.txt` from this repo into `~/extensions/<installed-folder>/data/` for offline HaGeZi host vetting.
-- **Manual ZIP**: run `./scripts/setup.sh` first so `extension/data/hagezi-multi.txt` is present, package `extension/`, install via **App plugins -> Add ZIP**, toggle **On**, and enable it in **MCP settings**.
+- **Manual ZIP or Forked Repo**:
+  - For a custom fork/mirror: run `./scripts/fork-setup.sh <owner/repo> [plugin-id] [plugin-name]` to update `extension/manifest.json`, `antigem-plugins.json`, `bridge/se-bridge`, and `extension/worker.js`.
+  - Run `./scripts/setup.sh` first so `extension/data/hagezi-multi.txt` is present, package cleanly via `./scripts/package-extension.sh`, install via **App plugins -> Add ZIP** (or add your fork URL under **Repositories**), toggle **On**, and enable it in **MCP settings**.
 
 ## 5. Host-Only Owner Management (Never Exposed to MCP Agents)
 

@@ -81,10 +81,20 @@ import {
 } from './lib/engines.js';
 import {
   canonicalLocalKey,
+  clearLocalCorpus,
   findLocalPages,
+  forgetLocalCorpusUrl,
   formatLocalSnippet,
-  indexPage
+  indexPage,
+  listLocalCorpus
 } from './lib/corpus.js';
+import {
+  DEFAULT_PREFS,
+  PREFS_STORE,
+  normalizePrefs,
+  validatePrefsPatch,
+  validateSaveDir
+} from './lib/prefs.js';
 import {
   fetchPageDocument,
   fetchXStatus,
@@ -96,7 +106,7 @@ import {
   xStatusTarget
 } from './lib/fetch-page.js';
 import { getHostVetCount, vetHostsLocal } from './lib/host-vet.js';
-import { trainClassifierLocal } from './lib/clf-train.js';
+import { sigmoid, trainClassifierLocal } from './lib/clf-train.js';
 import { distillFallback } from './lib/distill.js';
 import {
   demoteOffTopicResults,
@@ -156,6 +166,30 @@ function queueStorageOp(key, fn) {
   return next;
 }
 
+// Log genuine JS runtime bugs in best-effort blocks while staying silent on
+// expected optional-bridge offline or network availability errors.
+function warnUnexpected(scope, err) {
+  if (err instanceof TypeError || err instanceof ReferenceError || err instanceof SyntaxError || err instanceof RangeError) {
+    console.warn('search-engine[' + scope + ']: ' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+let prefsCache = null;
+let prefsCacheAt = 0;
+
+async function getUserPrefs() {
+  if (prefsCache && Date.now() - prefsCacheAt < 5000) return prefsCache;
+  try {
+    const obj = await chrome.storage.local.get(PREFS_STORE);
+    prefsCache = normalizePrefs(obj && obj[PREFS_STORE]);
+  } catch (e) {
+    warnUnexpected('prefs', e);
+    prefsCache = normalizePrefs(null);
+  }
+  prefsCacheAt = Date.now();
+  return prefsCache;
+}
+
 function readableBlock(code, msg, ctxQuery) {
   const m = String(msg || '');
   if (code === 'se_validation') {
@@ -202,7 +236,7 @@ function classifyErrorCode(msg, ctxQuery) {
   const m = String(msg || '');
   let code, line;
   if (/\[anomaly:|invalid argument:/i.test(m)) line = consoleLine('se_validation', m, 'fix the rejected argument per the stated reason; do not retry the identical input');
-  else if (/\b429\b|cooldown/i.test(m)) line = consoleLine('se_rate_limited', m, 'wait for the cooldown; the chain rotates engines automatically');
+  else if (/(?:\bHTTP\s*429\b|too\s+many\s+requests|rate[\s_-]*limit(?:ed)?|cooldown)/i.test(m)) line = consoleLine('se_rate_limited', m, 'wait for the cooldown; the chain rotates engines automatically');
   else if (/challenge|captcha|robot|DataDome|PerimeterX|just a moment|WAF/i.test(m)) line = consoleLine('se_bot_gate', m, 'anti-bot gates cannot be bypassed; try a different source or the rendered path');
   else if (/private host|blocked scheme|SSRF/i.test(m)) line = consoleLine('se_forbidden_private', m, 'public http(s) URLs only');
   else if (/timed out|timeout/i.test(m)) line = consoleLine('se_timeout', m, 'retry once; if persistent the host is down or rate-limiting this IP');
@@ -222,24 +256,25 @@ function clampInt(v, def, min, max, key) {
 }
 
 // Validate engines / exclude_engines and produce the chain filter.
-function buildEngineFilter(args) {
+function buildEngineFilter(args, defaultExclude) {
   const normEng = x => {
     const k = String(x || '').trim().toLowerCase();
     return k === 'ddg-browser' ? 'ddg' : k;
   };
   const pick = (v) => Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()).map(normEng) : null;
   const engines = pick(args ? args.engines : null);
-  const exclude = pick(args ? args.exclude_engines : null);
+  const explicitExclude = pick(args ? args.exclude_engines : null);
   // One selector per call: combining both creates ambiguous chains.
-  if (engines && exclude) {
+  if (engines && explicitExclude) {
     throw new Error('invalid argument: use engines OR exclude_engines in one call, never both');
   }
   if (engines && engines.length === 0) {
     throw new Error('invalid argument: engines must name at least one engine (' + KNOWN_ENGINES.join(', ') + ')');
   }
-  if (exclude && exclude.length === 0) {
+  if (explicitExclude && explicitExclude.length === 0) {
     throw new Error('invalid argument: exclude_engines must name at least one engine to drop');
   }
+  const exclude = explicitExclude || ((!engines && Array.isArray(defaultExclude) && defaultExclude.length > 0) ? defaultExclude : null);
   if (exclude && exclude.length >= KNOWN_ENGINES.length) {
     throw new Error('invalid argument: exclude_engines would remove every engine');
   }
@@ -419,7 +454,18 @@ function cleanOutputResults(results) {
   return results;
 }
 
-export async function executeSearch(args, validatedQuery) {
+function resolveNewsMode(args, engFilter, query) {
+  if (args && args.news === true) return true;
+  if (args && args.news === false) return false;
+  if (engFilter && engFilter.allowed.every(n => n === 'google-news')) return true;
+  return (args == null || args.news == null) && !PRODUCT_INTENT_RE.test(query) && NEWS_QUERY_RE.test(query);
+}
+
+const BIOMED_QUERY_RE = /\b(?:protein|proteins|gene|genes|genom\w*|clinic\w*|patient\w*|disease\w*|drug\w*|pharm\w*|cell\w*|assay\w*|microbi\w*|virus\w*|bacter\w*|cancer\w*|tumor\w*|neuron\w*|immune\w*|therap\w*|diagnos\w*|biolog\w*|biochem\w*|medical|medicine|health\w*|symptom\w*|enzyme\w*|rna|dna|crispr|metabol\w*|toxic\w*|vaccin\w*|epidemi\w*|patholog\w*|oncol\w*|cardio\w*)\b/i;
+
+export async function executeSearch(args, validatedQuery, retryState) {
+  const retries = retryState || { retried: false, opsStripped: false, distilledRetried: false };
+  const prefs = await getUserPrefs();
   // authoritative rewrite: agents' conversational phrasing becomes the
   // question/keyword form actually sent to engines, cached and reported back
   const query = authoritativeQuery(validatedQuery || normalizeQueryText(requireString(args, 'query', 1, 400)));
@@ -429,7 +475,7 @@ export async function executeSearch(args, validatedQuery) {
   // engines (ddg, brave, bing-rss) keep the original.
   const apiKwQuery = distillLongQuery(stripSearchOperators(query)) || query;
   const rawMax = args && (args.max_results !== undefined ? args.max_results : (args.limit !== undefined ? args.limit : args.num_results));
-  const maxResults = clampInt(rawMax, 10, 1, 20, 'max_results');
+  const maxResults = clampInt(rawMax, prefs.default_max_results, 1, 20, 'max_results');
   const mapSite = !!(args && (args.map_site === true || args.mapSite === true));
   const mapLimit = clampInt(args && args.map_limit, 200, 1, 500, 'map_limit');
   const siteFilter = parseQueryParts(query).siteFilter;
@@ -440,19 +486,18 @@ export async function executeSearch(args, validatedQuery) {
     throw new Error('invalid argument: freshness must be day, week, month or year');
   }
   const freshness = rawFresh || inferFreshness(query);
-  const engFilter = buildEngineFilter(args);
-  const newsExplicit = !!(args && args.news === true);
-  const newsOnlyFilter = !!(engFilter && engFilter.allowed.every(n => n === 'google-news'));
-  const newsMode = newsExplicit || (newsOnlyFilter && !(args && args.news === false)) || ((args && args.news === undefined) && !PRODUCT_INTENT_RE.test(query) && NEWS_QUERY_RE.test(query));
+  const engFilter = buildEngineFilter(args, prefs.default_exclude_engines);
+  const newsMode = resolveNewsMode(args, engFilter, query);
   const rawLang = args && typeof args.lang === 'string' ? args.lang.trim().toLowerCase().slice(0, 8) : '';
-  const lang = rawLang || detectLang(query);
+  const lang = rawLang || prefs.default_lang || detectLang(query);
   const context = args && typeof args.context === 'string' ? normalizeQueryText(stripSearchOperators(args.context)).slice(0, 300) : '';
   const contextTokens = buildContextTokens(query, context);
   const cacheKey = CACHE_PREFIX + query.toLowerCase() + '|' + maxResults + (merge ? '|m' : '') + (newsMode ? '|n' : '') + (verify ? '|v' : '') + '|f=' + freshness + '|' + lang
     + ((mapSite || siteFilter) ? '|sm=' + (mapSite ? '1' : '0') + ':' + mapLimit : '')
     + '|c=' + (context ? shortHash(context.toLowerCase()) : '')
+    + '|lr=' + (prefs.enable_local_recall ? '1' : '0') + '|rr=' + (prefs.enable_rerank ? '1' : '0')
     + '|' + (args && Array.isArray(args.engines) ? args.engines.map(x => String(x).toLowerCase()).sort().join(',') : '')
-    + '|' + (args && Array.isArray(args.exclude_engines) ? args.exclude_engines.map(x => String(x).toLowerCase()).sort().join(',') : '');
+    + '|' + (engFilter && !engFilter.explicit ? engFilter.allowed.join(',') : (args && Array.isArray(args.exclude_engines) ? args.exclude_engines.map(x => String(x).toLowerCase()).sort().join(',') : ''));
 
   const cacheCheckStartedAt = Date.now();
   const cached = await cacheGet(cacheKey);
@@ -536,11 +581,11 @@ export async function executeSearch(args, validatedQuery) {
     ...(explicitOpenAlex ? [{ name: 'openalex', kind: 'api', run: () => searchOpenAlex(apiKwQuery, maxResults, freshness) }] : []),
     ...(seSiteExplicit ? [seEntry] : []),
     { name: 'ddg', kind: 'browser', run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness, { rich: true }) },
-    { name: 'europepmc', kind: 'api', run: () => searchEuropePmc(apiKwQuery, maxResults, freshness) },
+    { name: 'bing-rss', kind: 'api', run: () => searchBingRss(kwQuery, maxResults) },
+    { name: 'wikipedia', kind: 'api', run: () => searchWikipedia(apiKwQuery, maxResults, lang) },
     { name: 'hacker-news', kind: 'api', run: () => searchHackerNews(apiKwQuery, maxResults) },
     ...((explicitSe && !seSiteExplicit) ? [seEntry] : []),
-    { name: 'wikipedia', kind: 'api', run: () => searchWikipedia(apiKwQuery, maxResults, lang) },
-    { name: 'bing-rss', kind: 'api', run: () => searchBingRss(kwQuery, maxResults) }
+    { name: 'europepmc', kind: 'api', run: () => searchEuropePmc(apiKwQuery, maxResults, freshness) }
   ];
   if (engFilter) {
     chain = chain.filter(e => engFilter.allowed.includes(e.name));
@@ -614,6 +659,9 @@ export async function executeSearch(args, validatedQuery) {
       if (entry.name === 'wikipedia' && !/(?:^|\.)wikipedia\.org$/i.test(siteFilter)) return false;
       if (entry.name === 'europepmc' && !/(?:^|\.)(?:europepmc\.org|ncbi\.nlm\.nih\.gov)$/i.test(siteFilter)) return false;
       if (entry.name === 'hacker-news' && !/(?:^|\.)ycombinator\.com$/i.test(siteFilter)) return false;
+    }
+    if ((!engFilter || !engFilter.explicit) && entry.name === 'europepmc' && !BIOMED_QUERY_RE.test(query)) {
+      return false;
     }
     if (nonAsciiQuery && (!engFilter || !engFilter.explicit) && (entry.name === 'hacker-news' || entry.name === 'stackexchange' || entry.name === 'europepmc')) {
       return false;
@@ -715,10 +763,9 @@ export async function executeSearch(args, validatedQuery) {
   if (!merge && !siteFilter && (!engFilter || !engFilter.explicit) && results.length > 0 && (cleanPrimaryCount < Math.min(4, maxResults) || results.length < Math.min(10, maxResults))) {
     // Fill short SERPs up to maxResults using bing-rss / Wikipedia; restrict
     // biomedical Europe PMC augmentation to queries with life-science cues.
-    const isBiomedQuery = /\b(?:protein|proteins|gene|genes|genom\w*|clinic\w*|patient\w*|disease\w*|drug\w*|pharm\w*|cell\w*|assay\w*|microbi\w*|virus\w*|bacter\w*|cancer\w*|tumor\w*|neuron\w*|immune\w*|therap\w*|diagnos\w*|biolog\w*|biochem\w*|medical|medicine|health\w*|symptom\w*|enzyme\w*|rna|dna|crispr|metabol\w*|toxic\w*|vaccin\w*|epidemi\w*|patholog\w*|oncol\w*|cardio\w*)\b/i.test(query);
     const augCandidates = nonAsciiQuery
       ? ['wikipedia', 'bing-rss']
-      : (isBiomedQuery ? ['bing-rss', 'wikipedia', 'europepmc'] : ['bing-rss', 'wikipedia']);
+      : (BIOMED_QUERY_RE.test(query) ? ['bing-rss', 'wikipedia', 'europepmc'] : ['bing-rss', 'wikipedia']);
     for (const augName of augCandidates) {
       if (results.length >= maxResults && cleanPrimaryCount >= Math.min(4, maxResults)) break;
       if (engine === augName || (engFilter && !engFilter.allowed.includes(augName))) continue;
@@ -753,7 +800,7 @@ export async function executeSearch(args, validatedQuery) {
     const obj = await chrome.storage.local.get(CLF_MODEL_STORE);
     const model = obj && obj[CLF_MODEL_STORE];
     if (model && (Array.isArray(model.models) || model.ae)) applyClf(results, model, query);
-  } catch (e) { /* classifier is observational; never block the search */ }
+  } catch (e) { warnUnexpected('clf', e); }
   await vetHostsViaBridge(results);
   const toVerify = verify
     ? results.filter(r => r.source_engine !== 'google-news').slice(0, 6)
@@ -762,7 +809,7 @@ export async function executeSearch(args, validatedQuery) {
   // local corpus injection: pages previously fetched by this engine, matched
   // on query tokens against title+excerpt — injected after all flag passes so
   // they carry no flags and are not demoted, skipping URLs already in results[]
-  if (!newsMode) {
+  if (!newsMode && prefs.enable_local_recall) {
     try {
       const EXPLICIT_LOCAL_HOST = {
         reddit: 'reddit.com',
@@ -799,7 +846,7 @@ export async function executeSearch(args, validatedQuery) {
           publisher_url: meta.u
         });
       }
-    } catch (e) { /* corpus is best-effort */ }
+    } catch (e) { warnUnexpected('corpus', e); }
   }
 
   await demoteOffTopicResults(results, query);
@@ -813,7 +860,7 @@ export async function executeSearch(args, validatedQuery) {
 
   // Geometric semantic re-rank: bridge embeds query + unflagged results
   // (including local-pages) so irrelevant cached entries never stay pinned at #1.
-  if (!newsMode && results.length >= 4) {
+  if (!newsMode && prefs.enable_rerank && results.length >= 4) {
     try {
       const unflaggedIdx = [];
       const texts = [];
@@ -839,9 +886,9 @@ export async function executeSearch(args, validatedQuery) {
               const to = await chrome.storage.local.get('se|triples');
               const bank = to && Array.isArray(to['se|triples']) ? to['se|triples'] : [];
               bank.push({ q: query.slice(0, 200), t: texts.map(x => x.slice(0, 120)), s: rr.scores, ts: Date.now() });
-              if (bank.length > 2000) bank.splice(0, bank.length - 2000);
+              if (bank.length > 400) bank.splice(0, bank.length - 400);
               await chrome.storage.local.set({ 'se|triples': bank });
-            } catch (e) { /* bank is best-effort */ }
+            } catch (e) { warnUnexpected('triples', e); }
           }).catch(() => {});
           const scoredRows = unflaggedIdx
             .map((ri, k) => ({ row: results[ri], score: Number(rr.scores[k]) || 0 }))
@@ -856,7 +903,7 @@ export async function executeSearch(args, validatedQuery) {
           if (lowLocal.size > 0) results = results.filter(r => !lowLocal.has(r));
         }
       }
-    } catch (e) { /* rerank is optional; lexical order is the fallback */ }
+    } catch (e) { warnUnexpected('rerank', e); }
   }
 
   if (results.length === 0 && !aiOverview) {
@@ -871,17 +918,17 @@ export async function executeSearch(args, validatedQuery) {
       return Object.assign({}, staleHit.value, { cached: true, stale: true, elapsed_ms: elapsedMs });
     }
     const stripped = query.replace(/["]+/g, ' ').replace(/(^|\s)'+|'+(\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!args._retried && stripped.length >= 2 && stripped !== query) {
-      return executeSearch(Object.assign({}, args, { query: stripped, _retried: true }), stripped);
+    if (!retries.retried && stripped.length >= 2 && stripped !== query) {
+      return executeSearch(args, stripped, Object.assign({}, retries, { retried: true }));
     }
     // Operator relaxation: a too-narrow site:/-term filter is the most common
     // cause of a legitimately-expressible query returning nothing.
     const noOps = stripSearchOperators(query);
-    if (!args._opsStripped && noOps.length >= 2 && noOps !== query) {
-      return executeSearch(Object.assign({}, args, { query: noOps, _opsStripped: true }), noOps);
+    if (!retries.opsStripped && noOps.length >= 2 && noOps !== query) {
+      return executeSearch(args, noOps, Object.assign({}, retries, { opsStripped: true }));
     }
-    if (!args._distilledRetried && kwQuery !== query) {
-      return executeSearch(Object.assign({}, args, { query: kwQuery, _distilledRetried: true }), kwQuery);
+    if (!retries.distilledRetried && kwQuery !== query) {
+      return executeSearch(args, kwQuery, Object.assign({}, retries, { distilledRetried: true }));
     }
     if (cleanEngines.length > 0) {
       const emptyVal = {
@@ -895,7 +942,7 @@ export async function executeSearch(args, validatedQuery) {
         warnings: errors,
         guidance: '0 results — rephrase into a cleaner 4-14 word specific question or broaden operators; do not repeat the identical query or pad with filler tokens.'
       };
-      if (!args._retried && !args._distilledRetried) {
+      if (!retries.retried && !retries.opsStripped && !retries.distilledRetried) {
         await cachePut(cacheKey, emptyVal, 2 * 60 * 1000);
       }
       return emptyVal;
@@ -1000,7 +1047,7 @@ async function maybeDistill(output, doc, opts, query) {
       if (!output.title) output.title = doc.title;
       if (!output.url) output.url = doc.url;
     }
-  } catch (e) { /* distill is optional */ }
+  } catch (e) { warnUnexpected('distill', e); }
   return output;
 }
 
@@ -1157,35 +1204,25 @@ async function maybeSaveMarkdown(doc, output, opts) {
 }
 
 export async function toolFetchPage(args) {
+  const prefs = await getUserPrefs();
   const maxChars = clampInt(args && args.max_chars, 0, 0, null, 'max_chars');
   const offset = clampInt(args && args.offset, 0, 0, null, 'offset');
   const query = args && typeof args.query === 'string' ? args.query.trim().slice(0, 200) : '';
   const includeLinks = !!(args && args.include_links === true);
-  const rawFormat = args ? args.format : undefined;
-  if (rawFormat !== undefined && rawFormat !== null && rawFormat !== ''
-      && rawFormat !== 'readable' && rawFormat !== 'auto' && rawFormat !== 'text' && rawFormat !== 'markdown') {
+  const hasExplicitFormat = !!(args && args.format !== undefined && args.format !== null && args.format !== '');
+  const rawFormat = hasExplicitFormat ? args.format : prefs.default_format;
+  if (rawFormat !== 'readable' && rawFormat !== 'auto' && rawFormat !== 'text' && rawFormat !== 'markdown') {
     throw new Error('invalid argument: format must be readable, auto, text, or markdown');
   }
-  const readableMode = rawFormat === undefined || rawFormat === null || rawFormat === '' || rawFormat === 'readable';
+  const readableMode = rawFormat === 'readable';
   const format = rawFormat === 'text' ? 'text' : (rawFormat === 'markdown' || readableMode ? 'markdown' : 'auto');
   const save = !!(args && args.save === true);
-  if (args && args.save_dir !== undefined && args.save_dir !== null && typeof args.save_dir !== 'string') {
-    throw new Error('invalid argument: save_dir must be a string');
-  }
-  const saveDir = args && typeof args.save_dir === 'string' && args.save_dir.trim()
-    ? args.save_dir.trim().slice(0, 300)
-    : '~/fetched-pages';
-  if (saveDir.includes('\\') || /(?:^|\/)\.\.(?:\/|$)/.test(saveDir)) {
-    throw new Error('invalid argument: save_dir must use clean forward-slash paths without .. or \\');
-  }
-  const saveDirAllowed = (saveDir === '~' || saveDir.startsWith('~/') || saveDir === '/sdcard' || saveDir.startsWith('/sdcard/'))
-    && !/^~\/\./.test(saveDir)
-    && !/^\/sdcard\/\./.test(saveDir);
-  if (!saveDirAllowed) {
-    throw new Error('invalid argument: save_dir must target a non-hidden ~/ or /sdcard/ directory');
-  }
+  const rawSaveDir = (args && args.save_dir !== undefined && args.save_dir !== null && String(args.save_dir).trim())
+    ? args.save_dir
+    : prefs.default_save_dir;
+  const saveDir = validateSaveDir(rawSaveDir);
   const saveOpts = save ? { save: true, saveDir: saveDir, query: query, fmtOpts: null } : null;
-  const distill = !!(args && args.distill === true);
+  const distill = (args && args.distill !== undefined && args.distill !== null) ? !!(args.distill === true) : !!prefs.default_distill;
 
   const rawUrls = args && Array.isArray(args.urls)
     ? args.urls.filter(u => typeof u === 'string' && u.trim()).map(u => u.trim())
@@ -1572,9 +1609,7 @@ function applyClf(results, model, query) {
       if (!m || !Array.isArray(m.w) || typeof m.b !== 'number') continue;
       let z = m.b;
       for (let i = 0; i < Math.min(x.length, m.w.length); i++) z += x[i] * m.w[i];
-      if (z > 30) z = 30;
-      else if (z < -30) z = -30;
-      const p = 1 / (1 + Math.exp(-z));
+      const p = sigmoid(z);
       if (!best || p > best.p) best = { cls: m.cls, p: p };
     }
     if (best && best.cls !== 'clean' && best.p >= CLF_APPLY_P) {
@@ -1949,6 +1984,73 @@ function dedupeNearTitles(results) {
   return kept.map(x => x.r);
 }
 
+const VALID_CUSTOMIZE_ACTIONS = new Set([
+  'get', 'set', 'reset', 'corpus_list', 'corpus_forget', 'corpus_clear', 'ml_stats', 'ml_reset'
+]);
+
+export async function toolCustomize(args) {
+  const action = args && typeof args.action === 'string' && args.action.trim()
+    ? args.action.trim().toLowerCase()
+    : 'get';
+  if (!VALID_CUSTOMIZE_ACTIONS.has(action)) {
+    throw new Error('invalid argument: action must be one of ' + Array.from(VALID_CUSTOMIZE_ACTIONS).join(', '));
+  }
+  if (action === 'get') {
+    const prefs = await getUserPrefs();
+    return { action: 'get', prefs: prefs, defaults: DEFAULT_PREFS, known_engines: KNOWN_ENGINES };
+  }
+  if (action === 'set') {
+    const patch = validatePrefsPatch(args && args.prefs, new Set(KNOWN_ENGINES));
+    return queueStorageOp(PREFS_STORE, async () => {
+      const cur = await getUserPrefs();
+      const merged = normalizePrefs(Object.assign({}, cur, patch));
+      await chrome.storage.local.set({ [PREFS_STORE]: merged });
+      prefsCache = merged;
+      prefsCacheAt = Date.now();
+      return { ok: true, action: 'set', prefs: merged };
+    });
+  }
+  if (action === 'reset') {
+    return queueStorageOp(PREFS_STORE, async () => {
+      await chrome.storage.local.remove(PREFS_STORE);
+      prefsCache = normalizePrefs(null);
+      prefsCacheAt = Date.now();
+      return { ok: true, action: 'reset', prefs: prefsCache };
+    });
+  }
+  if (action === 'corpus_list') {
+    return Object.assign({ action: 'corpus_list' }, await listLocalCorpus());
+  }
+  if (action === 'corpus_forget') {
+    const targetUrl = requireString(args, 'url', 4, 2000);
+    return Object.assign({ action: 'corpus_forget' }, await forgetLocalCorpusUrl(targetUrl));
+  }
+  if (action === 'corpus_clear') {
+    return Object.assign({ action: 'corpus_clear' }, await clearLocalCorpus());
+  }
+  if (action === 'ml_stats') {
+    const obj = await chrome.storage.local.get([CLF_STORE, CLF_MODEL_STORE, QCLF_STORE, QCLF_MODEL_STORE, 'se|triples']);
+    const clfData = obj && obj[CLF_STORE] && Array.isArray(obj[CLF_STORE].rows) ? obj[CLF_STORE].rows.length : 0;
+    const aqData = obj && obj[QCLF_STORE] && Array.isArray(obj[QCLF_STORE].rows) ? obj[QCLF_STORE].rows.length : 0;
+    const triples = obj && Array.isArray(obj['se|triples']) ? obj['se|triples'].length : 0;
+    return {
+      action: 'ml_stats',
+      result_clf_rows: clfData,
+      result_clf_trained: !!(obj && obj[CLF_MODEL_STORE]),
+      query_clf_rows: aqData,
+      query_clf_trained: !!(obj && obj[QCLF_MODEL_STORE]),
+      rerank_triples: triples
+    };
+  }
+  // action === 'ml_reset'
+  await Promise.all([
+    queueStorageOp(CLF_STORE, async () => { await chrome.storage.local.remove([CLF_STORE, CLF_MODEL_STORE]); }),
+    queueStorageOp(QCLF_STORE, async () => { await chrome.storage.local.remove([QCLF_STORE, QCLF_MODEL_STORE]); }),
+    queueStorageOp('se|triples', async () => { await chrome.storage.local.remove('se|triples'); })
+  ]);
+  return { ok: true, action: 'ml_reset', cleared: [CLF_STORE, CLF_MODEL_STORE, QCLF_STORE, QCLF_MODEL_STORE, 'se|triples'] };
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== 'object' || message.type !== 'mcp_tool_call') return;
   (async () => {
@@ -1957,6 +2059,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'read': return await toolFetchPage(message.args || {});
       case 'pulse': return await toolCheckX(message.args || {});
       case 'dispatch': return await toolReportIssue(message.args || {});
+      case 'customize': return await toolCustomize(message.args || {});
       default: throw new Error('unknown tool: ' + message.tool);
     }
   })().then(sendResponse, error => {

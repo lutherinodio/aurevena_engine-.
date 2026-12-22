@@ -1,7 +1,7 @@
 
 # Aurevena Search
 
-Keyless web/news search, clean Markdown/PDF/YouTube reading, domain safety checks, `MiniLM-L6` INT8 geometric semantic reranking & orthogonal DPP distillation, `~27 KB` pure-NumPy/JS char/word n-gram `LogisticRegression` filtering, query-guard & topic-control MCP plugin + local Python bridge (`v1.31.1`).
+Keyless web/news search, clean Markdown/PDF/YouTube reading, domain safety checks, `MiniLM-L6` INT8 geometric semantic reranking & orthogonal DPP distillation, `~27 KB` pure-NumPy/JS char/word n-gram `LogisticRegression` filtering, runtime user customization (`customize`), query-guard & topic-control MCP plugin + local Python bridge (`v1.32.0`).
 
 > **Visual Setup & License Explorer**: Open [`docs/index.html`](docs/index.html) in a browser for an interactive CSS GUI covering architecture, OS-specific bridge setup, config/env reference, and Apache-2.0 / GPL-3.0 / third-party license boundaries.
 
@@ -21,6 +21,7 @@ Requires `python3`. Activate the loopback bridge per host via `./scripts/start-b
 | `read` | Clean Markdown reader for HTML, GitHub repos/issues/PRs/`blob/`, npm, PyPI, arXiv, EuropePMC/PubMed, RSS/Atom, sitemaps, JSON, PDFs, and YouTube (`1` `url` or `1–12` `urls`). Defaults to `format: "readable"` (`auto`/`markdown`/`text` return structured JSON with `outline`, `next_offset`, `links`, and `verdict`); supports `query` section filtering, `distill: true`, `max_chars`/`offset` pagination, `include_links` (up to `200`), and `save: true` (`~/fetched-pages`). |
 | `pulse` | Direct X/Twitter status reading (tab + API/oEmbed) with Google News mentions fallback (`handle`, `url`, or `query`). |
 | `dispatch` | Re-tests failing engines/sites/fetches (`report`) or reviews saved reports (`action: "review"`) and files via `se-bridge` or returns a pre-filled GitHub Issue URL. |
+| `customize` | Persists runtime preferences (`default_max_results`, `default_lang`, `default_format`, `default_save_dir`, `default_distill`, `default_exclude_engines`, `enable_local_recall`, `enable_rerank`) across repo updates (`get`/`set`/`reset`), and manages local corpus (`corpus_list`/`corpus_forget`/`corpus_clear`) or ML rows (`ml_stats`/`ml_reset`). |
 
 Owner policy (`~/.search-engine/policy.json`, initialized with `mode: "off"`), domain trust overrides (`~/.search-engine/distrust.json`), and bridge bearer auth (`~/.search-engine/bridge.json`, `24`-byte hex token) are host-only and read-only inside the extension.
 
@@ -33,9 +34,10 @@ Owner policy (`~/.search-engine/policy.json`, initialized with `mode: "off"`), d
 
 > **Note:** Repository installs download only `extension/` (`antigem-plugins.json`). For `se-bridge` (PDFs, YouTube transcripts, `MiniLM-L6` ONNX) and offline `hagezi-multi.txt` (`3.9 MB`), clone this repo, run `./scripts/setup.sh` + `./scripts/start-bridge.sh` (see [SETUP.md](SETUP.md)), and copy `extension/data/hagezi-multi.txt` into the installed plugin's `data/` folder.
 
-### B. Local Folder / ZIP
-1. Clone this repo and run `./scripts/setup.sh` + `./scripts/start-bridge.sh`.
-2. ZIP `extension/` (now including `data/hagezi-multi.txt`), then open **App plugins -> Add ZIP**, toggle it **On**, and enable it in the agent's **MCP settings**.
+### B. Local Folder / Fork / ZIP
+1. Clone (or fork) this repo; to rebrand a fork to your own GitHub repo/ID, run `./scripts/fork-setup.sh <owner/repo> [plugin-id] [plugin-name]`.
+2. Run `./scripts/setup.sh` + `./scripts/start-bridge.sh`.
+3. Package a clean ZIP via `./scripts/package-extension.sh` (outputs `dist/<id>-<version>.zip`), then open **App plugins -> Add ZIP**, toggle **On**, and enable it in **MCP settings**.
 
 ## License & Notices
 

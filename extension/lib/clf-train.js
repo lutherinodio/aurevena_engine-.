@@ -44,6 +44,11 @@ function roundTo(v, digits) {
   return Math.round(v * scale) / scale;
 }
 
+export function sigmoid(z) {
+  const c = z > 30.0 ? 30.0 : (z < -30.0 ? -30.0 : z);
+  return 1.0 / (1.0 + Math.exp(-c));
+}
+
 export function trainLogreg(X, ys, classes, dim) {
   if (!Array.isArray(X) || X.length === 0 || !Array.isArray(ys) || !Array.isArray(classes) || !Number.isInteger(dim) || dim <= 0) {
     return [];
@@ -62,9 +67,7 @@ export function trainLogreg(X, ys, classes, dim) {
         if (!xr || xr.length < dim) continue;
         let z = b;
         for (let i = 0; i < dim; i++) z += xr[i] * w[i];
-        if (z > 30.0) z = 30.0;
-        else if (z < -30.0) z = -30.0;
-        const p = 1.0 / (1.0 + Math.exp(-z));
+        const p = sigmoid(z);
         const diff = p - (ys[r] === cls ? 1.0 : 0.0);
         gradB += diff;
         for (let i = 0; i < dim; i++) gradW[i] += xr[i] * diff;

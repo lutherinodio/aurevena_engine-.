@@ -549,6 +549,12 @@ await assert.rejects(
   () => callTool('read', { url: 'https://api.example.org/status.json', save: true, save_dir: '~\\evil' }),
   /save_dir/
 );
+for (const badDir of ['~//.search-engine', '~/notes/.git', '~/notes/./sub', '~/notes/../secret', '~/' + 'a'.repeat(305), '~/bad$dir']) {
+  await assert.rejects(
+    () => callTool('read', { url: 'https://api.example.org/status.json', save: true, save_dir: badDir }),
+    /save_dir/
+  );
+}
 await assert.rejects(
   () => callTool('dispatch', { action: 'report', kind: 'engine', target: 'nonexistent-engine' }),
   /unknown engine target/
@@ -566,6 +572,12 @@ storageData['se|clf'] = {
 await callTool('scout', { query: 'typescript schema validation sliding clf', engines: ['npm'] });
 const clfAfter = storageData['se|clf'];
 assert.ok(clfAfter && clfAfter.rows.length <= 500 && clfAfter.rows.some(r => r && r.u && r.u.includes('npmjs.com')), 'se|clf slides past 500 rows instead of stalling');
+
+// 9. Numeric 429 in URL/path must classify as private/fetch error, not rate limit
+await assert.rejects(
+  () => callTool('read', { url: 'http://127.0.0.1/429' }),
+  /SE\[se_forbidden_private\]/
+);
 
 assert.equal(capturedWarns.length, 0, 'unexpected warnings: ' + capturedWarns.join(' | '));
 console.log('ALL_AGENTIC_CAPABILITIES_TESTS_PASSED');

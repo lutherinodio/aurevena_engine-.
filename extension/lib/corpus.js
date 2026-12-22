@@ -150,6 +150,66 @@ export async function indexPage(doc) {
   });
 }
 
+export async function listLocalCorpus() {
+  const obj = await chrome.storage.local.get([PAGES_STORE, PAGES_VEC_STORE]);
+  const idx = obj && obj[PAGES_STORE] && Array.isArray(obj[PAGES_STORE].list) ? obj[PAGES_STORE].list : [];
+  const vecMap = obj && obj[PAGES_VEC_STORE] && typeof obj[PAGES_VEC_STORE] === 'object' ? obj[PAGES_VEC_STORE] : {};
+  const entries = idx.filter(m => m && m.u).map(m => ({
+    url: m.u,
+    title: m.title || '',
+    host: m.host || hostOf(m.u),
+    chars: Number(m.chars) || 0,
+    date: m.date || null,
+    has_vectors: Array.isArray(vecMap[m.u]) && vecMap[m.u].length > 0
+  }));
+  return { count: entries.length, max: PAGES_MAX, entries };
+}
+
+export async function forgetLocalCorpusUrl(rawUrl) {
+  const target = normalizeUrl(String(rawUrl || '').trim());
+  const canonTarget = canonicalLocalKey(target);
+  if (!/^https?:/i.test(target)) {
+    throw new Error('invalid argument: url must be a valid http(s) URL');
+  }
+  return queueCorpusWrite(async () => {
+    const obj = await chrome.storage.local.get([PAGES_STORE, PAGES_VEC_STORE]);
+    const idx = obj && obj[PAGES_STORE] && Array.isArray(obj[PAGES_STORE].list) ? obj[PAGES_STORE].list : [];
+    const vecMap = obj && obj[PAGES_VEC_STORE] && typeof obj[PAGES_VEC_STORE] === 'object' ? obj[PAGES_VEC_STORE] : {};
+    const kept = [];
+    const deadKeys = [];
+    let removed = 0;
+    for (const m of idx) {
+      if (!m || !m.u) continue;
+      const mu = normalizeUrl(m.u);
+      if (mu === target || canonicalLocalKey(mu) === canonTarget) {
+        removed++;
+        deadKeys.push(pageBodyKey(m.u));
+        delete vecMap[m.u];
+      } else {
+        kept.push(m);
+      }
+    }
+    if (removed > 0) {
+      await chrome.storage.local.set({ [PAGES_STORE]: { list: kept }, [PAGES_VEC_STORE]: vecMap });
+      if (deadKeys.length > 0) await chrome.storage.local.remove(deadKeys);
+    }
+    return { ok: true, removed, remaining: kept.length };
+  });
+}
+
+export async function clearLocalCorpus() {
+  return queueCorpusWrite(async () => {
+    const obj = await chrome.storage.local.get(PAGES_STORE);
+    const idx = obj && obj[PAGES_STORE] && Array.isArray(obj[PAGES_STORE].list) ? obj[PAGES_STORE].list : [];
+    const keys = [PAGES_STORE, PAGES_VEC_STORE];
+    for (const m of idx) {
+      if (m && m.u) keys.push(pageBodyKey(m.u));
+    }
+    await chrome.storage.local.remove(keys);
+    return { ok: true, cleared: idx.length };
+  });
+}
+
 async function backfillCorpusVectors(idx, vecMap, expectedDim) {
   const missing = idx.filter(m => {
     if (!m || !m.u) return false;

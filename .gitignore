@@ -16,6 +16,7 @@ extension/data/hagezi-multi.txt
 __pycache__/
 *.pyc
 node_modules/
+dist/
 *.log
 *.tar.gz
 .DS_Store
