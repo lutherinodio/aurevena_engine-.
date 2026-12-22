@@ -23,8 +23,8 @@ jobs:
       - name: Syntax checks
         run: |
           node --check extension/worker.js
-          for f in extension/lib/*.js; do node --check "$f"; done
-          python3 -m py_compile bridge/se-bridge bridge/rerank_server.py
+          for f in extension/lib/*.js extension/lib/geometric/*/*.mjs; do node --check "$f"; done
+          python3 -m py_compile bridge/se-bridge bridge/rerank_server.py geometric/*/*.py
 
       - name: Run unit tests
         env:

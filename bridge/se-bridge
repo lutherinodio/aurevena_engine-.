@@ -529,7 +529,19 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/rerank":
                 q = str(data.get("query", ""))[:500]
                 cands = [str(c)[:800] for c in (data.get("candidates") or [])[:32]]
-                resp = rerank_task({"query": q, "candidates": cands})
+                raw_docs = data.get("docs")
+                docs = None
+                if isinstance(raw_docs, list):
+                    docs = [
+                        {
+                            "url": str(d.get("url", ""))[:300],
+                            "host": str(d.get("host", ""))[:120],
+                            "source_engine": str(d.get("source_engine", ""))[:40],
+                        }
+                        for d in raw_docs[:32]
+                        if isinstance(d, dict)
+                    ]
+                resp = rerank_task({"query": q, "candidates": cands, "docs": docs})
                 if resp is None or "error" in resp or "scores" not in resp:
                     raise RuntimeError((resp and resp.get("error")) or "rerank helper unavailable")
                 self._send(200, {"ok": True, "scores": resp["scores"]})

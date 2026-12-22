@@ -1081,7 +1081,7 @@ export function filterByCoreTokens(results, query) {
     const hay = foldDiacritics(String((r.title || '') + ' ' + (r.snippet || '')).toLowerCase());
     let hits = 0;
     for (const t of weighted) {
-      if (hay.includes(foldDiacritics(t.low))) hits++;
+      if (tokenMatchesText(hay, foldDiacritics(t.low))) hits++;
       if (hits >= need) return true;
     }
     return false;

@@ -17,6 +17,21 @@ MAX_TOKENS = 128
 EMBED_DIM = 384
 MAX_CANDIDATES = 32
 
+for _cand_root in (BASE_DIR, os.path.dirname(BASE_DIR)):
+    if os.path.isdir(os.path.join(_cand_root, "geometric")) and _cand_root not in sys.path:
+        sys.path.insert(0, _cand_root)
+        break
+
+try:
+    from geometric.diversity.dpp_select import dpp_greedy_select
+    from geometric.domain.domain_simplex import DEFAULT_DOMAIN_PROTOS
+    from geometric.isotropy.isotropy import apply_isotropy, fit_isotropy_stats
+    from geometric.noise.noise_gate import DEFAULT_NOISE_PROTOS, build_noise_subspace, clean_and_attenuate
+    from geometric.pipeline.rank_pipeline import rerank_candidates_geometric
+    HAS_GEOMETRIC = True
+except ImportError:
+    HAS_GEOMETRIC = False
+
 
 def load_vocab():
     vocab = {}
@@ -157,10 +172,8 @@ def split_sentences(text):
 
 
 def distill(query, text, budget_chars):
-    # Extractive distillation via MMR (Carbonell & Goldstein 1998, lambda=0.75):
-    # embed query + sentences once, iteratively pick sentences maximizing
-    # lambda * sim(s, q) - (1 - lambda) * max sim(s, selected), then emit in
-    # original document order. Query-less mode scores against document centroid.
+    # Extractive distillation via orthogonal subspace DPP selection (falling back
+    # to linear MMR on tiny <4 sentence inputs), preserving original sentence order.
     sentences = split_sentences(text)
     if not sentences:
         return ""
@@ -172,7 +185,28 @@ def distill(query, text, budget_chars):
     else:
         centroid = s_vec.mean(axis=0)
         centroid = centroid / max(np.linalg.norm(centroid), 1e-9)
+        q_vec = centroid
         scores = (s_vec * centroid).sum(axis=1)
+
+    budget = max(400, int(budget_chars))
+    if HAS_GEOMETRIC and len(sentences) >= 4:
+        noise_protos, noise_basis, _ = _geo_prototypes()
+        _, noise_mult, _ = clean_and_attenuate(q_vec, s_vec, noise_protos, basis=noise_basis)
+        iso_stats = fit_isotropy_stats(s_vec, num_pcs=1, min_samples_for_pc=4, query_vec=q_vec if q else None)
+        s_iso = apply_isotropy(s_vec, iso_stats)
+        q_iso = apply_isotropy(q_vec.reshape(1, -1), iso_stats)[0]
+        raw_iso = s_iso @ q_iso
+        # Drop boilerplate/off-topic tail sentences before greedy budget filling when clean prose exists.
+        keep = [i for i in range(len(sentences)) if float(noise_mult[i]) >= 0.55 and (not q or float(raw_iso[i]) >= -0.02)]
+        if len(keep) >= 2:
+            k_rel = np.clip(raw_iso[keep] * noise_mult[keep], 0.01, None)
+            sub_picked = dpp_greedy_select(s_iso[keep], k_rel, texts=[sentences[i] for i in keep], budget_chars=budget)
+            picked_idx = [keep[i] for i in sub_picked]
+        else:
+            rel = np.clip(raw_iso * noise_mult, 0.01, None)
+            picked_idx = dpp_greedy_select(s_iso, rel, texts=sentences, budget_chars=budget)
+        if picked_idx:
+            return "\n".join(sentences[i] for i in sorted(picked_idx))
 
     n = len(sentences)
     sim_matrix = s_vec @ s_vec.T
@@ -182,7 +216,6 @@ def distill(query, text, budget_chars):
     picked_idx = []
     picked_text = ""
     picked_norm = ""
-    budget = max(400, int(budget_chars))
 
     while len(picked_text) < budget * 0.9:
         best_i = -1
@@ -211,6 +244,66 @@ def distill(query, text, budget_chars):
         max_sim_to_picked = np.maximum(max_sim_to_picked, sim_matrix[:, best_i])
 
     return "\n".join(sentences[i] for i in sorted(picked_idx))
+
+
+_GEO_CACHE = {}
+
+
+def _geo_prototypes():
+    if "protos" not in _GEO_CACHE:
+        noise_protos = embed(DEFAULT_NOISE_PROTOS, is_query=False)
+        noise_basis = build_noise_subspace(noise_protos)
+        domain_protos = embed(list(DEFAULT_DOMAIN_PROTOS.values()), is_query=False)
+        _GEO_CACHE["protos"] = (noise_protos, noise_basis, domain_protos)
+    return _GEO_CACHE["protos"]
+
+
+def _doc_authority(host, src_engine):
+    h = str(host or "").lower().removeprefix("www.")
+    if h.endswith((".gov", ".edu", ".org", ".ai")):
+        return 0.68
+    if h in ("github.com", "npmjs.com", "pypi.org", "docs.python.org", "doc.rust-lang.org", "learn.arm.com"):
+        return 0.68
+    if "scribd." in h:
+        return 0.32
+    if src_engine == "local-pages":
+        return 0.55
+    return 0.50
+
+
+def rerank_candidates(query, candidates, docs=None):
+    cands = [str(c) for c in (candidates or [])[:MAX_CANDIDATES]]
+    if not cands:
+        return []
+    q_vec = embed([str(query or "")], is_query=True)[0]
+    c_vecs = embed(cands, is_query=False)
+    if not HAS_GEOMETRIC or len(cands) < 4:
+        return [round(float(x), 4) for x in (c_vecs @ q_vec)]
+
+    doc_objs = []
+    for i, text in enumerate(cands):
+        meta = docs[i] if isinstance(docs, list) and i < len(docs) and isinstance(docs[i], dict) else {}
+        host = str(meta.get("host") or "")
+        url = str(meta.get("url") or "")
+        src_engine = str(meta.get("source_engine") or "")
+        doc_objs.append({
+            "id": str(i),
+            "url": url,
+            "host": host,
+            "text": text,
+            "authority": _doc_authority(host, src_engine),
+        })
+    noise_protos, noise_basis, domain_protos = _geo_prototypes()
+    out = rerank_candidates_geometric(
+        query=str(query or ""),
+        q_vec=q_vec,
+        docs=doc_objs,
+        doc_vecs=c_vecs,
+        noise_protos=noise_protos,
+        noise_basis=noise_basis,
+        domain_protos=domain_protos,
+    )
+    return [round(float(s), 4) for s in out["scores"]]
 
 
 _CLEAN_PROTOS = [
@@ -490,14 +583,10 @@ def main():
                 vecs = embed(texts, is_query=is_query)
                 resp = {"id": req["id"], "vectors": vecs.round(4).tolist()}
             else:
-                q_vec = embed([req["query"]], is_query=True)
                 cands = req.get("candidates", [])[:MAX_CANDIDATES]
-                if not cands:
-                    resp = {"id": req["id"], "scores": []}
-                else:
-                    c_vec = embed(cands, is_query=False)
-                    scores = (c_vec * q_vec).sum(axis=1).astype(float).round(4).tolist()
-                    resp = {"id": req["id"], "scores": scores}
+                docs = req.get("docs") if isinstance(req.get("docs"), list) else None
+                scores = rerank_candidates(req.get("query", ""), cands, docs=docs)
+                resp = {"id": req["id"], "scores": scores}
         except Exception as e:  # malformed request must not kill the loop
             resp = {"id": req.get("id", -1) if isinstance(req, dict) else -1, "error": str(e)}
         sys.stdout.write(json.dumps(resp) + "\n")

@@ -713,8 +713,12 @@ export async function executeSearch(args, validatedQuery) {
     } catch (e) { /* keep existing results */ }
   }
   if (!merge && !siteFilter && (!engFilter || !engFilter.explicit) && results.length > 0 && (cleanPrimaryCount < Math.min(4, maxResults) || results.length < Math.min(10, maxResults))) {
-    // Fill short SERPs up to maxResults (default 10) using bing-rss / Wikipedia / Europe PMC.
-    const augCandidates = nonAsciiQuery ? ['wikipedia', 'bing-rss'] : ['bing-rss', 'wikipedia', 'europepmc'];
+    // Fill short SERPs up to maxResults using bing-rss / Wikipedia; restrict
+    // biomedical Europe PMC augmentation to queries with life-science cues.
+    const isBiomedQuery = /\b(?:protein|proteins|gene|genes|genom\w*|clinic\w*|patient\w*|disease\w*|drug\w*|pharm\w*|cell\w*|assay\w*|microbi\w*|virus\w*|bacter\w*|cancer\w*|tumor\w*|neuron\w*|immune\w*|therap\w*|diagnos\w*|biolog\w*|biochem\w*|medical|medicine|health\w*|symptom\w*|enzyme\w*|rna|dna|crispr|metabol\w*|toxic\w*|vaccin\w*|epidemi\w*|patholog\w*|oncol\w*|cardio\w*)\b/i.test(query);
+    const augCandidates = nonAsciiQuery
+      ? ['wikipedia', 'bing-rss']
+      : (isBiomedQuery ? ['bing-rss', 'wikipedia', 'europepmc'] : ['bing-rss', 'wikipedia']);
     for (const augName of augCandidates) {
       if (results.length >= maxResults && cleanPrimaryCount >= Math.min(4, maxResults)) break;
       if (engine === augName || (engFilter && !engFilter.allowed.includes(augName))) continue;
@@ -807,22 +811,26 @@ export async function executeSearch(args, validatedQuery) {
     results = results.slice().sort((a, b) => ((a.flags && a.flags.length) ? 1 : 0) - ((b.flags && b.flags.length) ? 1 : 0));
   }
 
-  // Semantic re-rank: bridge MiniLM (int8 ONNX) embeds the query and each
-  // unflagged, non-local result; unflagged rows are reordered by cosine.
-  // Flagged rows keep their demoted tail and local-pages stay pinned at head.
+  // Geometric semantic re-rank: bridge embeds query + unflagged results
+  // (including local-pages) so irrelevant cached entries never stay pinned at #1.
   if (!newsMode && results.length >= 4) {
     try {
       const unflaggedIdx = [];
       const texts = [];
+      const docMetas = [];
       for (let i = 0; i < results.length && unflaggedIdx.length < 16; i++) {
-        if (results[i].source_engine === 'local-pages') continue;
         if (!(Array.isArray(results[i].flags) && results[i].flags.length > 0)) {
           unflaggedIdx.push(i);
           texts.push((results[i].title || '') + '. ' + (results[i].snippet || ''));
+          docMetas.push({
+            url: results[i].url || '',
+            host: hostOf(results[i].publisher_url || results[i].url || ''),
+            source_engine: results[i].source_engine || ''
+          });
         }
       }
       if (unflaggedIdx.length >= 4) {
-        const rr = await bridgeRequest('/rerank', { query: query, candidates: texts }, 9000);
+        const rr = await bridgeRequest('/rerank', { query: query, candidates: texts, docs: docMetas }, 9000);
         if (rr && rr.ok && Array.isArray(rr.scores) && rr.scores.length === unflaggedIdx.length) {
           // triple bank: passive training data for future domain fine-tuning
           // (labels come later from evidence, never from the model itself)
@@ -835,13 +843,17 @@ export async function executeSearch(args, validatedQuery) {
               await chrome.storage.local.set({ 'se|triples': bank });
             } catch (e) { /* bank is best-effort */ }
           }).catch(() => {});
-          // in-place permutation of the unflagged slots only: flagged rows keep
-          // their demoted tail, local-page rows keep their pinned head position
           const scoredRows = unflaggedIdx
-            .map((ri, k) => ({ ri: ri, score: Number(rr.scores[k]) || 0 }))
+            .map((ri, k) => ({ row: results[ri], score: Number(rr.scores[k]) || 0 }))
             .sort((a, b) => b.score - a.score);
-          const reorderedResults = scoredRows.map(o => results[o.ri]);
-          for (let k = 0; k < unflaggedIdx.length; k++) results[unflaggedIdx[k]] = reorderedResults[k];
+          const lowLocal = new Set();
+          for (let k = 0; k < unflaggedIdx.length; k++) {
+            results[unflaggedIdx[k]] = scoredRows[k].row;
+            if (scoredRows[k].row && scoredRows[k].row.source_engine === 'local-pages' && scoredRows[k].score <= 0.08) {
+              lowLocal.add(scoredRows[k].row);
+            }
+          }
+          if (lowLocal.size > 0) results = results.filter(r => !lowLocal.has(r));
         }
       }
     } catch (e) { /* rerank is optional; lexical order is the fallback */ }

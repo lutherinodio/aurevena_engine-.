@@ -9,6 +9,8 @@ import {
   stripSearchOperators,
   tokenMatchesText
 } from './query-guard.js';
+import { geometricHybridScore, idfLexicalCoverages } from './geometric/fusion/geo_fusion.mjs';
+import { applyIsotropy, dot as geoDot, fitIsotropyStats } from './geometric/isotropy/isotropy.mjs';
 
 const PAGES_STORE = 'pages|idx';
 const PAGES_VEC_STORE = 'pages|vecs';
@@ -226,8 +228,26 @@ export async function findLocalPages(query, siteFilter) {
     } catch (e) { qVec = null; }
   }
 
+  let isoStats = null;
+  let qIso = null;
+  if (qVec) {
+    const poolVecs = [];
+    for (const m of idx) {
+      const pvs = m && m.u && Array.isArray(vecMap[m.u]) ? vecMap[m.u] : null;
+      if (pvs && pvs[0] && pvs[0].length === qVec.length) poolVecs.push(pvs[0]);
+    }
+    if (poolVecs.length >= 6) {
+      isoStats = fitIsotropyStats(poolVecs, { numPcs: 2, minSamplesForPc: 6, queryVec: qVec });
+      qIso = applyIsotropy(qVec, isoStats);
+    }
+  }
+
+  const candidateTexts = idx.map(m => (m ? (String(m.title || '') + ' ' + String(m.excerpt || '').replace(/\[([^\]]*)\]\([^)]+\)/g, '$1')) : ''));
+  const idfCovs = idfLexicalCoverages(cleanQ, candidateTexts);
+
   const scored = [];
-  for (const meta of idx) {
+  for (let i = 0; i < idx.length; i++) {
+    const meta = idx[i];
     if (!meta || !meta.u || SERP_URL_RE.test(meta.u)) continue;
     const plainExcerpt = String(meta.excerpt || '').replace(/\[([^\]]*)\]\([^)]+\)/g, '$1');
     const hay = (String(meta.title || '') + ' ' + plainExcerpt).toLowerCase();
@@ -240,22 +260,37 @@ export async function findLocalPages(query, siteFilter) {
       }
     }
     const lexCov = totalTokWeight > 0 ? (hitWeight / totalTokWeight) : 0;
+    const idfCov = idfCovs[i] || lexCov;
     const anchorOk = anchorToks.length === 0 || anchorToks.some(t => tokenMatchesText(hay, t.low));
-    const lexOk = substToks.length > 0 && hits >= Math.min(2, substToks.length) && lexCov >= 0.6 && anchorOk;
 
     let semSim = 0;
+    let isoSim = 0;
     let hasVecs = false;
     if (qVec && Array.isArray(vecMap[meta.u]) && vecMap[meta.u].length > 0) {
       hasVecs = true;
       for (const pv of vecMap[meta.u]) {
         const s = cosineDot(qVec, pv);
         if (s > semSim) semSim = s;
+        if (qIso && isoStats) {
+          const is = geoDot(qIso, applyIsotropy(pv, isoStats));
+          if (is > isoSim) isoSim = is;
+        }
       }
     }
-    const semOk = semSim >= CORPUS_VEC_MIN_SIM;
-    const lexAllowed = lexOk && (!hasVecs || semSim >= 0.22);
+    const effSem = (qIso && isoStats) ? Math.min(semSim, isoSim * 0.65 + semSim * 0.35) : semSim;
+    const semOk = effSem >= CORPUS_VEC_MIN_SIM;
+    // Un-vectorized large cached files (e.g. un-backfilled docs) must satisfy stricter
+    // token/IDF coverage when embeddings are active to avoid hijacking unrelated queries.
+    const strictUnvec = !hasVecs && qVec !== null;
+    const lexOk = substToks.length > 0
+      && hits >= Math.min(strictUnvec ? 3 : 2, substToks.length)
+      && (strictUnvec ? Math.max(lexCov, idfCov) >= 0.72 : lexCov >= 0.6)
+      && anchorOk;
+    const lexAllowed = lexOk && (!hasVecs || effSem >= 0.22);
     if (lexAllowed || semOk) {
-      const combined = (semOk ? semSim * 2.0 : 0) + (lexAllowed ? lexCov : 0);
+      const combined = qVec
+        ? geometricHybridScore({ semScore: Math.max(0, effSem), lexScore: idfCov, authorityScore: 0.55 })
+        : idfCov;
       scored.push({ meta: meta, score: combined });
     }
   }

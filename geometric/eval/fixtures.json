@@ -1,0 +1,304 @@
+{
+  "retrieval_cases": [
+    {
+      "name": "rust-borrow-checker-and-seo-noise",
+      "query": "rust ownership borrow checker prevent data races",
+      "q_specificity": 0.72,
+      "docs": [
+        {
+          "id": "auth-doc",
+          "url": "https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html",
+          "host": "doc.rust-lang.org",
+          "label": 2,
+          "text": "References and Borrowing in Rust. At any given time, you can have either one mutable reference or any number of immutable references. The compiler checks aliasing rules at compile time to eliminate data races before execution."
+        },
+        {
+          "id": "synonym-doc",
+          "url": "https://nomicon.rust-lang.org/races.html",
+          "host": "nomicon.rust-lang.org",
+          "label": 2,
+          "text": "Memory safety guarantees via affine type lifetimes. Exclusive mutation guarantees shared readers cannot observe torn writes across concurrent threads without lock contention."
+        },
+        {
+          "id": "authority-corroborate",
+          "url": "https://blog.rust-lang.org/2026/concurrency-model.html",
+          "host": "blog.rust-lang.org",
+          "label": 1,
+          "text": "Send and Sync marker traits enforce thread-safe sharing alongside compile-time lifetime verification across async tasks and OS threads."
+        },
+        {
+          "id": "seo-spam-1",
+          "url": "https://best-deals-seo-spam.example.com/rust-ownership-borrow-checker-crack",
+          "host": "best-deals-seo-spam.example.com",
+          "label": 0,
+          "text": "Rust ownership borrow checker prevent data races free download coupon code! Click here now for rust ownership borrow checker prevent data races top 10 casino bonus guide 2026!"
+        },
+        {
+          "id": "mirror-clique-a",
+          "url": "https://mirror-farm-1.example.net/rust-guide",
+          "host": "mirror-farm-1.example.net",
+          "label": 0,
+          "text": "Subscribe to our newsletter! Table of contents, cookie policy, privacy notice, accept all cookies to read rust ownership borrow checker guide and win a gift card."
+        },
+        {
+          "id": "mirror-clique-b",
+          "url": "https://mirror-farm-2.example.net/rust-guide",
+          "host": "mirror-farm-2.example.net",
+          "label": 0,
+          "text": "Subscribe to our newsletter! Table of contents, cookie policy, privacy notice, accept all cookies to read rust ownership borrow checker guide and win a gift card."
+        },
+        {
+          "id": "mirror-clique-c",
+          "url": "https://mirror-farm-3.example.net/rust-guide",
+          "host": "mirror-farm-3.example.net",
+          "label": 0,
+          "text": "Subscribe to our newsletter! Table of contents, cookie policy, privacy notice, accept all cookies to read rust ownership borrow checker guide and win a gift card."
+        },
+        {
+          "id": "offtopic-cone-noise",
+          "url": "https://cooking.example.org/notes/overview",
+          "host": "cooking.example.org",
+          "label": 0,
+          "text": "Overview notes and summary guide for beginners looking to understand common techniques, practical tips, and step by step reference instructions."
+        }
+      ]
+    },
+    {
+      "name": "python-asyncio-taskgroup-hierarchy",
+      "query": "python asyncio TaskGroup structured concurrency cancellation",
+      "q_specificity": 0.85,
+      "docs": [
+        {
+          "id": "hub-index",
+          "url": "https://docs.python.org/3/library/asyncio.html",
+          "host": "docs.python.org",
+          "label": 1,
+          "text": "asyncio - Asynchronous I/O library overview and index of coroutines, streams, synchronization primitives, and subprocesses in Python."
+        },
+        {
+          "id": "leaf-taskgroup",
+          "url": "https://docs.python.org/3/library/asyncio-taskgroup/cancellation.html",
+          "host": "docs.python.org",
+          "label": 2,
+          "text": "asyncio.TaskGroup structured concurrency context manager waits for all child tasks and cancels remaining sibling tasks immediately when one raises an unhandled exception."
+        },
+        {
+          "id": "realpython-walkthrough",
+          "url": "https://realpython.com/async-io-python/taskgroup-patterns/",
+          "host": "realpython.com",
+          "label": 2,
+          "text": "Using async with asyncio.TaskGroup ensures structured task lifetimes and aggregates failures into ExceptionGroup instead of leaking background tasks."
+        },
+        {
+          "id": "keyword-stuff-forum",
+          "url": "https://cheap-tickets.example.org/asyncio-taskgroup-structured-concurrency",
+          "host": "cheap-tickets.example.org",
+          "label": 0,
+          "text": "Buy cheap concert tickets online! python asyncio TaskGroup structured concurrency cancellation discount voucher promo code valid today only."
+        },
+        {
+          "id": "unrelated-wiki-nav",
+          "url": "https://randomwiki.example.org/wiki/System_Architecture",
+          "host": "randomwiki.example.org",
+          "label": 0,
+          "text": "System architecture documentation index navigation sidebar help recent changes random article login create account."
+        }
+      ]
+    },
+    {
+      "name": "sqlite-parameterized-queries-vs-boilerplate",
+      "query": "sqlite prepared statements bind parameters prevent sql injection",
+      "q_specificity": 0.65,
+      "docs": [
+        {
+          "id": "sqlite-c-api",
+          "url": "https://www.sqlite.org/c3ref/bind_blob.html",
+          "host": "sqlite.org",
+          "label": 2,
+          "text": "Binding values to prepared statements via sqlite3_bind separates SQL syntax parsing from user data literals so untrusted input cannot alter the AST."
+        },
+        {
+          "id": "owasp-cheatsheet",
+          "url": "https://cheatsheetseries.owasp.org/cheatsheets/Query_Parameterization_Cheat_Sheet.html",
+          "host": "cheatsheetseries.owasp.org",
+          "label": 2,
+          "text": "Parameterized queries force the database engine to compile the query structure once and treat placeholder arguments strictly as scalar values."
+        },
+        {
+          "id": "cookie-consent-trap",
+          "url": "https://cookie-wall.example.com/sqlite",
+          "host": "cookie-wall.example.com",
+          "label": 0,
+          "text": "We value your privacy. Manage consent preferences for targeted advertising partners and analytics cookies before viewing sqlite prepared statements."
+        },
+        {
+          "id": "seo-filler",
+          "url": "https://contentfarm.example.org/top-10-sqlite-tips",
+          "host": "contentfarm.example.org",
+          "label": 0,
+          "text": "In today's fast-paced digital world, databases are super important! Click subscribe for more amazing developer lifestyle hacks and exclusive merchandise."
+        }
+      ]
+    },
+    {
+      "name": "live-serp-onnx-arm64-noise",
+      "query": "onnxruntime int8 quantization arm64 memory usage",
+      "q_specificity": 0.72,
+      "docs": [
+        {
+          "id": "maintainers-local-pages-hijack",
+          "url": "https://raw.githubusercontent.com/torvalds/linux/master/MAINTAINERS",
+          "host": "raw.githubusercontent.com",
+          "label": 0,
+          "text": "MAINTAINERS. List of maintainers Descriptions of section entries and preferred order"
+        },
+        {
+          "id": "iot-robotics-mirror",
+          "url": "https://iot-robotics.github.io/ONNXRuntime/docs/performance/quantization.html",
+          "host": "iot-robotics.github.io",
+          "label": 1,
+          "text": "Quantize ONNX Models - ONNXRuntime. Quantization represents value with 8 bit, which can be either int8 and uint8."
+        },
+        {
+          "id": "tomwildenhain-mirror",
+          "url": "https://tomwildenhain-microsoft.github.io/onnxruntime/docs/performance/quantization.html",
+          "host": "tomwildenhain-microsoft.github.io",
+          "label": 1,
+          "text": "Quantize ONNX Models - onnxruntime. Quantization represents value with 8 bit, which can be either int8 and uint8."
+        },
+        {
+          "id": "onnxruntime-ai-official",
+          "url": "https://onnxruntime.ai/docs/performance/model-optimizations/quantization.html",
+          "host": "onnxruntime.ai",
+          "label": 2,
+          "text": "Quantize ONNX models | onnxruntime. The performance gain from quantization has two aspects: compute and memory."
+        },
+        {
+          "id": "arm64-benchmark",
+          "url": "https://learn.arm.com/learning-paths/servers-and-cloud-computing/onnx-on-azure/benchmarking/",
+          "host": "learn.arm.com",
+          "label": 2,
+          "text": "Benchmark ONNX runtime performance on Arm64 VMs demonstrating low-latency inference using int8 onnx model."
+        },
+        {
+          "id": "reluchat-22mb",
+          "url": "https://reluchat.yunusemrevurgun.com/blog/onnx-runtime-web-quantization/",
+          "host": "reluchat.yunusemrevurgun.com",
+          "label": 2,
+          "text": "ONNX Runtime Web + INT8 Quantization. How INT8 quantization shrink a 90MB sentence transformer to 22MB while keeping accuracy high."
+        },
+        {
+          "id": "tensorrt-gpu-drift",
+          "url": "https://markaicode.com/tutorial/tensorrt-quantization-tutorial/",
+          "host": "markaicode.com",
+          "label": 0,
+          "text": "TensorRT INT8 Quantization Tutorial for ResNet-50 on NVIDIA T4 GPU."
+        }
+      ]
+    },
+    {
+      "name": "live-serp-poincare-biomedical-drift",
+      "query": "poincare embeddings hyperbolic representation learning",
+      "q_specificity": 0.70,
+      "docs": [
+        {
+          "id": "arxiv-1705-08039",
+          "url": "https://arxiv.org/abs/1705.08039",
+          "host": "arxiv.org",
+          "label": 2,
+          "text": "Poincare Embeddings for Learning Hierarchical Representations. Learning hierarchical representations into an n-dimensional Poincare ball."
+        },
+        {
+          "id": "arxiv-2306-09118",
+          "url": "https://arxiv.org/pdf/2306.09118",
+          "host": "arxiv.org",
+          "label": 2,
+          "text": "Hyperbolic Representation Learning: Revisiting and Advancing. Non-Euclidean geometry of hyperbolic spaces for representation learning."
+        },
+        {
+          "id": "fb-poincare-repo",
+          "url": "https://github.com/facebookresearch/poincare-embeddings",
+          "host": "github.com",
+          "label": 2,
+          "text": "facebookresearch poincare-embeddings. PyTorch implementation reproducing 10-dimensional embeddings of Nickel and Kiela 2017."
+        },
+        {
+          "id": "wiki-lorentz-physics",
+          "url": "https://en.wikipedia.org/wiki/Representation_theory_of_the_Lorentz_group",
+          "host": "en.wikipedia.org",
+          "label": 0,
+          "text": "Representation theory of the Lorentz group. L2(G/+-I), the left regular representation of the Lorentz group in physics."
+        },
+        {
+          "id": "protein-ppi-biomedical",
+          "url": "https://europepmc.org/article/PPR/PPR1334484",
+          "host": "europepmc.org",
+          "label": 0,
+          "text": "Lorentz Tangent Diffusion Adapter for Multi-label Prediction of Protein-Protein Interaction Types."
+        },
+        {
+          "id": "sparse-dna-biomedical",
+          "url": "https://europepmc.org/article/PPR/PPR1328242",
+          "host": "europepmc.org",
+          "label": 0,
+          "text": "A Taxonomy-Informed Sparse DNA Foundation Model for Microbial Genomics encoding microbial organisms."
+        }
+      ]
+    }
+  ],
+  "adversarial_clean_queries": [
+    {
+      "name": "gdpr-cookie-consent-legit",
+      "query": "gdpr cookie consent banner implementation guide",
+      "docs": [
+        {
+          "id": "legit-mdn-gdpr",
+          "host": "developer.mozilla.org",
+          "label": 2,
+          "text": "GDPR requires obtaining explicit user opt-in consent before storing non-essential analytics or advertising cookies in the browser."
+        },
+        {
+          "id": "cookie-wall-spam",
+          "host": "spam-wall.example.com",
+          "label": 0,
+          "text": "Manage privacy preferences accept all cookies continue reading click here win gift card."
+        }
+      ]
+    },
+    {
+      "name": "stripe-coupon-api-legit",
+      "query": "stripe coupon promo code api object",
+      "docs": [
+        {
+          "id": "legit-stripe-docs",
+          "host": "docs.stripe.com",
+          "label": 2,
+          "text": "Create a Stripe PromotionCode resource linked to a Coupon object via POST /v1/promotion_codes to apply percentage discounts during checkout."
+        },
+        {
+          "id": "casino-spam",
+          "host": "casino-promo.example.net",
+          "label": 0,
+          "text": "Free coupon code promo voucher unlimited generator claim casino bonus today click here!"
+        }
+      ]
+    }
+  ],
+  "distill_case": {
+    "query": "linux kernel memory allocator slab compaction and oom killer",
+    "budget_chars": 520,
+    "facets": [
+      { "name": "slab", "keywords": ["slab", "slub", "freelist"] },
+      { "name": "compaction", "keywords": ["compaction", "fragmentation", "pages"] },
+      { "name": "oom", "keywords": ["oom", "oom_score_adj", "killed"] }
+    ],
+    "sentences": [
+      "The Linux SLUB allocator organizes kernel objects into per-CPU slab caches with lockless local freelists for fast small allocations.",
+      "Linux SLUB caches speed up kernel object allocation using per-CPU freelists to avoid global spinlock contention.",
+      "Per-CPU slab freelists in SLUB make repeated small kernel allocations very fast without taking global cache locks.",
+      "Memory compaction migrates movable pages toward high physical addresses so contiguous hugepage allocations succeed despite external fragmentation.",
+      "When reclaim fails to restore watermarks, the OOM killer scores tasks using resident memory and oom_score_adj before sending SIGKILL.",
+      "Subscribe to kernel weekly updates and follow our social media channels for more tutorials and merchandise links."
+    ]
+  }
+}
