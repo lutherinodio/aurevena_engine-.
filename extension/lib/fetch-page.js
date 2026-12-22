@@ -1674,3 +1674,68 @@ export function formatReadableBatch(batch) {
   const sections = batch.results.map(item => formatReadableOutput(item));
   return header + '\n\n' + sections.join('\n\n---\n\n');
 }
+
+export function formatReadableSearch(out) {
+  if (!out || typeof out !== 'object') return '';
+  const escTitle = s => String(s || '').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+  const escHref = s => String(s || '').replace(/\(/g, '%28').replace(/\)/g, '%29');
+  const lines = [];
+  lines.push('# Search: ' + (out.query || ''));
+  const meta = [];
+  if (out.engine) meta.push('Engine: ' + out.engine);
+  if (Number.isFinite(out.result_count)) meta.push(out.result_count + ' results');
+  if (out.lang) meta.push('Lang: ' + out.lang);
+  if (Number.isFinite(out.elapsed_ms)) meta.push(out.elapsed_ms + 'ms');
+  if (out.topic) meta.push('Topic: ' + out.topic);
+  if (out.cached) meta.push('Cached');
+  lines.push('', '> ' + meta.join(' · ') + ' *(untrusted web snippets)*');
+
+  if (out.topic_warning) lines.push('', '> **Topic warning:** ' + out.topic_warning);
+  if (out.duck_assist) lines.push('', '## Summary', '', String(out.duck_assist).trim());
+  if (out.ai_overview && out.ai_overview.text) lines.push('', '## AI Overview', '', String(out.ai_overview.text).trim());
+  if (out.infobox && (out.infobox.title || out.infobox.description)) {
+    lines.push('', '## Infobox: ' + (out.infobox.title || ''), '', String(out.infobox.description || '').trim());
+  }
+
+  const results = Array.isArray(out.results) ? out.results : [];
+  lines.push('', '## Results (' + results.length + ')');
+  if (results.length === 0) {
+    lines.push('', '*No matching results.*');
+  }
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i];
+    if (!r || typeof r !== 'object') continue;
+    const href = escHref(r.url || '');
+    const title = escTitle(r.title || r.url || 'Untitled');
+    let host = '';
+    try { host = new URL(r.publisher_url || r.url).hostname.replace(/^www\./, ''); } catch (e) { /* ignore */ }
+    const tags = [];
+    if (host) tags.push('`' + host + '`');
+    if (r.date) tags.push(r.date);
+    if (r.source_engine && r.source_engine !== out.engine) tags.push(r.source_engine);
+    if (Array.isArray(r.flags) && r.flags.length > 0) tags.push('flags: `' + r.flags.join('`, `') + '`');
+    lines.push('', (i + 1) + '. **[' + title + '](' + href + ')**' + (tags.length > 0 ? ' — ' + tags.join(' · ') : ''));
+    if (r.snippet) lines.push('   ' + String(r.snippet).replace(/\s+/g, ' ').trim());
+    if (r.content_error) lines.push('   - Extract error: `' + r.content_error + '`');
+    if (r.content) {
+      const cMeta = [];
+      if (Number.isFinite(r.content_chars)) cMeta.push(r.content_chars + ' chars');
+      if (r.content_truncated) cMeta.push('truncated');
+      lines.push('', '   ### Extract' + (cMeta.length ? ' (' + cMeta.join(', ') + ')' : ''), '', String(r.content).trim());
+    }
+  }
+
+  if (out.site_map && Array.isArray(out.site_map.paths) && out.site_map.paths.length > 0) {
+    lines.push('', '## Site Map (' + out.site_map.paths.length + ' paths)', '');
+    for (const p of out.site_map.paths.slice(0, 40)) lines.push('- ' + p);
+    if (out.site_map.paths.length > 40) lines.push('- ... (+' + (out.site_map.paths.length - 40) + ' more paths)');
+  }
+  if (Array.isArray(out.people_also_ask) && out.people_also_ask.length > 0) {
+    lines.push('', '## People Also Ask', '');
+    for (const q of out.people_also_ask.slice(0, 10)) lines.push('- ' + q);
+  }
+  if (Array.isArray(out.related_queries) && out.related_queries.length > 0) {
+    lines.push('', '## Related Queries', '', out.related_queries.slice(0, 10).map(q => '`' + q + '`').join(' · '));
+  }
+  return lines.join('\n').trim();
+}

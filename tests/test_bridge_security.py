@@ -194,6 +194,48 @@ class BridgeSecurityTests(unittest.TestCase):
         self.assertNotIn("ghp_1234567890abcdef", out)
         self.assertNotIn("AbCdEf1234567890", out)
 
+    def test_topic_score_block_only_does_not_stamp_unblocked_query(self):
+        rerank_path = os.path.join(REPO_ROOT, "bridge", "rerank_server.py")
+        r_loader = importlib.machinery.SourceFileLoader("rerank_server_mod", rerank_path)
+        r_spec = importlib.util.spec_from_loader("rerank_server_mod", r_loader)
+        mod = importlib.util.module_from_spec(r_spec)
+
+        import sys
+        import tempfile
+        import numpy as np
+        fake_ort = mock.MagicMock()
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as tf:
+            tf.write("[PAD]\n[UNK]\n[CLS]\n[SEP]\n")
+            vocab_path = tf.name
+        try:
+            with mock.patch.dict(os.environ, {"RERANK_TOKENIZER": vocab_path}), \
+                 mock.patch.dict(sys.modules, {"onnxruntime": fake_ort}):
+                r_loader.exec_module(mod)
+        finally:
+            if os.path.exists(vocab_path):
+                os.unlink(vocab_path)
+
+        def fake_embed(texts, is_query=False):
+            out = []
+            for t in texts:
+                v = np.zeros(4, dtype=np.float32)
+                low = str(t).lower()
+                if "casino" in low or "gambling" in low or "betting" in low:
+                    v[0] = 1.0
+                else:
+                    v[1] = 1.0
+                out.append(v)
+            return np.stack(out)
+
+        with mock.patch.object(mod, "embed", side_effect=fake_embed):
+            mod._TOPIC_VEC_CACHE.clear()
+            benign = mod.topic_score("Saitama One Punch Man backstory", allow=[], block=["gambling"])
+            self.assertFalse(benign["blocked"])
+            self.assertIsNone(benign["top_topic"])
+            bad = mod.topic_score("best online casino betting bonus", allow=[], block=["gambling"])
+            self.assertTrue(bad["blocked"])
+            self.assertEqual(bad["top_topic"], "gambling")
+
 
 if __name__ == "__main__":
     unittest.main()

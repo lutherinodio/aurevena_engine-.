@@ -12,7 +12,7 @@ Core web/news `scout`, HTML/MediaWiki `read`, and `pulse` work standalone inside
 3. Never modify `~/.search-engine/policy.json`, `~/.search-engine/distrust.json`, or `~/.search-engine/bridge.json` unless explicitly asked by the host owner.
 
 ## 1. Commands
-- **Web or news exploration** -> `scout({ query, max_results?, news?, freshness?, lang?, merge?, fetch_top?, content_chars?, verify?, map_site?, map_limit?, context? })`
+- **Web or news exploration** -> `scout({ query, format?, max_results?, news?, freshness?, lang?, merge?, fetch_top?, content_chars?, verify?, map_site?, map_limit?, context? })` (`format: "readable"` default returns clean Markdown; pass `format: "auto"` when structured JSON fields like `site_map.paths[]` or `results[]` are needed)
 - **Read known URL(s) (HTML, PDF, GitHub repo/issue/PR/`blob`, npm, PyPI, arXiv, PubMed/EuropePMC, RSS/Atom, sitemap, YouTube, JSON)** -> `read({ url | urls, format?, query?, distill?, max_chars?, offset?, include_links?, save?, save_dir? })`
 - **X.com post, `@handle`, or live mention check** -> `pulse({ handle | url | query })`
 - **Broken site / failing engine report or review** -> `dispatch({ action?, kind?, target?, query?, detail? })`

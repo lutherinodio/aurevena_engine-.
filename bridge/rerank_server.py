@@ -515,8 +515,14 @@ def topic_score(query, allow=None, block=None, models=None, candidates=None):
             else:
                 cand_flags.append(None)
 
+    top_topic = None
+    if blocked and best_block_topic and (best_block_cos >= 0.30 or best_block_p >= 0.65):
+        top_topic = best_block_topic
+    elif allow_list and (best_allow_cos >= 0.18 or best_allow_p >= 0.55):
+        top_topic = best_allow_topic
+
     return {
-        "top_topic": best_allow_topic if best_allow_cos >= best_block_cos else best_block_topic,
+        "top_topic": top_topic,
         "allow_score": round(max(0.0, best_allow_cos), 4) if allow_list else None,
         "block_score": round(max(0.0, best_block_cos), 4) if block_list else None,
         "blocked": bool(blocked),

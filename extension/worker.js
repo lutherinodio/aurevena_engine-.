@@ -105,6 +105,7 @@ import {
   formatFetchOutput,
   formatReadableBatch,
   formatReadableOutput,
+  formatReadableSearch,
   looksUnreadable,
   renderPageInTab,
   xStatusTarget
@@ -324,6 +325,12 @@ export async function toolSearch(args) {
   const merge = !!(args && args.merge === true);
   const fetchTop = clampInt(args && (args.fetch_top !== undefined ? args.fetch_top : args.fetchTop), 0, 0, 5, 'fetch_top');
   const contentChars = clampInt(args && args.content_chars, 0, 0, 500000, 'content_chars');
+  const prefs = await getUserPrefs();
+  const hasExplicitFormat = !!(args && args.format !== undefined && args.format !== null && args.format !== '');
+  const rawFormat = hasExplicitFormat ? args.format : (prefs.default_format === 'auto' ? 'auto' : 'readable');
+  if (rawFormat !== 'readable' && rawFormat !== 'auto') {
+    throw new Error('invalid argument: format must be readable or auto');
+  }
   if (args && args.context !== undefined && args.context !== null && typeof args.context !== 'string') {
     throw new Error('invalid argument: context must be a string');
   }
@@ -368,7 +375,9 @@ export async function toolSearch(args) {
 
   const out = await executeSearch(args, query);
   if (topicEval && out) {
-    if (topicEval.top_topic) out.topic = topicEval.top_topic;
+    if (topicEval.top_topic && (topicEval.blocked || (topicEval.allow_score !== null && topicEval.allow_score !== undefined))) {
+      out.topic = topicEval.top_topic;
+    }
     if (topicEval.blocked && topicEval.mode === 'warn') out.topic_warning = topicEval.reason || 'outside topic policy';
   }
   if (fetchTop > 0 && out && Array.isArray(out.results) && out.results.length > 0) {
@@ -379,6 +388,9 @@ export async function toolSearch(args) {
   const authQ = (out && out.query) || query;
   await recordSearchOutcomeTelemetry(authQ, out, merge);
   recordQueryClf(authQ, 'clean', nowMs).catch(() => {});
+  if (rawFormat === 'readable') {
+    return { content: [{ type: 'text', text: formatReadableSearch(out) }] };
+  }
   return out;
 }
 

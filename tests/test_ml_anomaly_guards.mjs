@@ -142,7 +142,7 @@ const callTool = (tool, args) => new Promise((resolve, reject) => {
 
 // 1. Clean query skips /guard/query completely (<1ms local path) and AE flags anomalous result
 guardCalls = [];
-const cleanRes = await callTool('scout', { query: 'rust ownership memory safety', engines: ['bing-rss'] });
+const cleanRes = await callTool('scout', { query: 'rust ownership memory safety', engines: ['bing-rss'], format: 'auto' });
 assert.equal(guardCalls.length, 0, 'clean short query must not call /guard/query');
 const anomRow = cleanRes.results.find(r => r.url.includes('.tk/'));
 assert.ok(anomRow && anomRow.flags && anomRow.flags.some(f => f.startsWith('ml-anomaly(')), 'AE must flag anomalous .tk deep-path result');
@@ -180,7 +180,7 @@ assert.throws(
   () => qgMod.namespace.validateSearchQuery('free h4ck cred1t gener4tor download'),
   /\[anomaly:phonetic-mash\]/
 );
-const xmlrpcRes = await callTool('scout', { query: 'wikidot xmlrpc python client library', engines: ['bing-rss'] });
+const xmlrpcRes = await callTool('scout', { query: 'wikidot xmlrpc python client library', engines: ['bing-rss'], format: 'auto' });
 assert.equal(xmlrpcRes.query, 'wikidot xmlrpc python client library', 'xmlrpc dev query passes worker guard without rejection');
 await assert.rejects(
   () => callTool('scout', { query: 'zqwxvb python client library' }),

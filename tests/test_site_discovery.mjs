@@ -309,17 +309,17 @@ const callTool = (tool, args) => new Promise((resolve, reject) => {
 });
 
 // 1. Bare site:wikidot query maps entire site & puts content pages ahead of component:
-const wikidotMap = await callTool('scout', { query: 'site:japan-backrooms-wiki.wikidot.com', map_limit: 10 });
+const wikidotMap = await callTool('scout', { query: 'site:japan-backrooms-wiki.wikidot.com', map_limit: 10, format: 'auto' });
 assert.equal(wikidotMap.site_map.kind, 'wikidot-sitemap');
 assert.equal(wikidotMap.site_map.total_urls, 4);
 assert.ok(!wikidotMap.results[0].url.includes('component:theme'), 'utility page must sort after content pages');
 
 // 2. Site-scoped CJK short query passes validation; map_site:true includes full map even when CJK doesn't match ASCII slugs
-const cjkSite = await callTool('scout', { query: 'site:japan-backrooms-wiki.wikidot.com 危険度5 階層', map_site: true });
+const cjkSite = await callTool('scout', { query: 'site:japan-backrooms-wiki.wikidot.com 危険度5 階層', map_site: true, format: 'auto' });
 assert.ok(cjkSite.site_map && cjkSite.site_map.paths.length === 4);
 
 // 3. Site-scoped MediaWiki query returns wiki-api search + allpages site_map
-const mwSearch = await callTool('scout', { query: 'site:meta.miraheze.org stewards' });
+const mwSearch = await callTool('scout', { query: 'site:meta.miraheze.org stewards', format: 'auto' });
 assert.equal(mwSearch.site_map.kind, 'mediawiki-api');
 assert.equal(mwSearch.site_map.total_urls, 3);
 assert.ok(mwSearch.results.some(r => r.title === 'Stewards'));
@@ -329,13 +329,13 @@ const hub = await callTool('read', { url: 'https://hub.example.org/index', inclu
 assert.equal(hub.links.length, 80);
 
 // 5. Fandom MediaWiki HTTP 200 gateway error falls back to opensearch, follows apcontinue, dedupes NBSP titles, and omits zero-hit map noise
-const fandomSearch = await callTool('scout', { query: 'site:heroes.fandom.com illusion manipulation' });
+const fandomSearch = await callTool('scout', { query: 'site:heroes.fandom.com illusion manipulation', format: 'auto' });
 assert.ok(fandomSearch.results.some(r => r.url === 'https://heroes.fandom.com/wiki/Illusion_Manipulation'), 'opensearch fallback recovers Fandom results');
 assert.equal(fandomSearch.site_map.total_urls, 4, 'apcontinue paginated both batches while deduping Arthur\\u00A0Petrelli');
 assert.equal(fandomSearch.site_map.filtered, true);
 assert.ok(!fandomSearch.site_map.paths.includes('/wiki/Coach_Lewis'), 'unrelated zero-hit alphabetical slugs must be excluded when map_site is false');
 
-const fandomFullMap = await callTool('scout', { query: 'site:heroes.fandom.com illusion manipulation', map_site: true });
+const fandomFullMap = await callTool('scout', { query: 'site:heroes.fandom.com illusion manipulation', map_site: true, format: 'auto' });
 assert.equal(fandomFullMap.site_map.filtered, false);
 assert.ok(fandomFullMap.site_map.paths.includes('/wiki/Sylar'), 'apcontinue page 2 included in full site_map');
 assert.equal(fandomFullMap.site_map.paths.length, 4);
@@ -344,7 +344,8 @@ assert.equal(fandomFullMap.site_map.paths.length, 4);
 const gRes = await callTool('scout', {
   query: 'python asyncio internals',
   engines: ['google'],
-  freshness: 'week'
+  freshness: 'week',
+  format: 'auto'
 });
 assert.equal(gRes.engine, 'google');
 assert.ok(!lastGoogleTabUrl.includes('udm=14') && lastGoogleTabUrl.includes('tbs=qdr:w'));
@@ -394,14 +395,14 @@ storageData['pages|idx'] = {
     excerpt: 'Python asyncio patterns coroutines event loop.'
   }]
 };
-const redditRes = await callTool('scout', { query: 'r/Python asyncio patterns', engines: ['reddit'] });
+const redditRes = await callTool('scout', { query: 'r/Python asyncio patterns', engines: ['reddit'], format: 'auto' });
 assert.equal(redditRes.engine, 'reddit');
 assert.ok(decodeURIComponent(lastDdgTabUrl).includes('site:reddit.com/r/Python'), 'maps r/<subreddit> into site:reddit.com/r/Python scope');
 assert.equal(redditRes.results.length, 1, 'drops /login, non-reddit noise, and off-platform local-pages');
 assert.equal(redditRes.results[0].url, 'https://www.reddit.com/r/Python/comments/abc123/asyncio_tips/');
 assert.equal(redditRes.results[0].source_engine, 'reddit');
 
-const quoraRes = await callTool('scout', { query: 'python asyncio fast', engines: ['quora'] });
+const quoraRes = await callTool('scout', { query: 'python asyncio fast', engines: ['quora'], format: 'auto' });
 assert.equal(quoraRes.engine, 'quora');
 assert.ok(quoraRes.results.some(r => r.source_engine === 'local-pages' && r.url.includes('quora.com/')), 'allows same-platform local-pages hit');
 const quoraWebHit = quoraRes.results.find(r => r.source_engine === 'quora');

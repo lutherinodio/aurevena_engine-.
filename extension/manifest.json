@@ -49,6 +49,15 @@
             "minimum": 0,
             "type": "integer"
           },
+          "format": {
+            "default": "readable",
+            "description": "Output format: \"readable\" returns clean Markdown text for humans/LLMs; \"auto\" returns structured JSON (results[], site_map, flags, metadata).",
+            "enum": [
+              "readable",
+              "auto"
+            ],
+            "type": "string"
+          },
           "freshness": {
             "enum": [
               "day",
@@ -312,5 +321,5 @@
     "scripting",
     "antigemFiles"
   ],
-  "version": "1.32.2"
+  "version": "1.32.3"
 }

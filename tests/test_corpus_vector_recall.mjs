@@ -130,7 +130,8 @@ assert.equal(storageData['pages|vecs']['https://wiki.example.org/sanctuary'].len
 // 2. Pure-concept search with ZERO lexical token overlap against Sanctuary Suite recalls it via local-pages
 const res = await callTool('scout', {
   query: 'a place where you can never leave',
-  engines: ['bing-rss']
+  engines: ['bing-rss'],
+  format: 'auto'
 });
 const localHit = res.results.find(r => r.source_engine === 'local-pages');
 assert.ok(localHit, 'semantic corpus recall must surface local-pages hit');
@@ -157,14 +158,14 @@ storageData['pages|idx'].list.push({
   date: Date.now() - 500,
   excerpt: 'Character list with type and class history from Heroes Wiki.'
 });
-const pyRes = await callTool('scout', { query: 'python list class type with from', engines: ['bing-rss'] });
+const pyRes = await callTool('scout', { query: 'python list class type with from', engines: ['bing-rss'], format: 'auto' });
 assert.ok(!pyRes.results.some(r => r.source_engine === 'local-pages'), 'off-domain pages must not be injected via generic local-pages token matches');
 
 // 5. Cached scout hit resets elapsed_ms to the fresh cache lookup duration instead of stale uncached elapsed_ms
 const cKey = Object.keys(storageData).find(k => k.startsWith('se|q') && storageData[k] && storageData[k].value && storageData[k].value.query === 'python list class type with from');
 assert.ok(cKey, 'cached query entry stored');
 storageData[cKey].value.elapsed_ms = 4026;
-const cachedPyRes = await callTool('scout', { query: 'python list class type with from', engines: ['bing-rss'] });
+const cachedPyRes = await callTool('scout', { query: 'python list class type with from', engines: ['bing-rss'], format: 'auto' });
 assert.equal(cachedPyRes.cached, true);
 assert.ok(cachedPyRes.elapsed_ms < 500, 'cached scout elapsed_ms must reflect lookup time, not stale 4026ms (got ' + cachedPyRes.elapsed_ms + ')');
 
@@ -193,7 +194,8 @@ storageData['pages|idx'].list.unshift({
 });
 const dedupedRes = await callTool('scout', {
   query: 'stay forever sanctuary never leave',
-  engines: ['bing-rss']
+  engines: ['bing-rss'],
+  format: 'auto'
 });
 const sanctuaryHits = dedupedRes.results.filter(r => r.url.startsWith('https://wiki.example.org/sanctuary'));
 assert.equal(sanctuaryHits.length, 1, 'must collapse ?render=fresh duplicate local-pages entries');
@@ -202,7 +204,8 @@ assert.ok(!sanctuaryHits[0].snippet.includes('![') && !sanctuaryHits[0].snippet.
 
 const liveDupRes = await callTool('scout', {
   query: 'Generic Unrelated Page',
-  engines: ['bing-rss']
+  engines: ['bing-rss'],
+  format: 'auto'
 });
 const otherHits = liveDupRes.results.filter(r => r.url === 'https://other.example.net/x');
 assert.equal(otherHits.length, 1, 'must not duplicate URL already returned by live engine');

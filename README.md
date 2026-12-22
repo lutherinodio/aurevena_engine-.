@@ -1,7 +1,7 @@
 
 # Aurevena Search
 
-Keyless web/news search, clean Markdown/PDF/YouTube reading, domain safety checks, `MiniLM-L6` INT8 geometric semantic reranking & orthogonal DPP distillation, `~27 KB` pure-NumPy/JS char/word n-gram `LogisticRegression` filtering, runtime user customization (`customize`), query-guard & topic-control MCP plugin + local Python bridge (`v1.32.2`).
+Keyless web/news search, clean Markdown/PDF/YouTube reading, domain safety checks, `MiniLM-L6` INT8 geometric semantic reranking & orthogonal DPP distillation, `~27 KB` pure-NumPy/JS char/word n-gram `LogisticRegression` filtering, runtime user customization (`customize`), query-guard & topic-control MCP plugin + local Python bridge (`v1.32.3`).
 
 > **Development Note**: Built by AI agents and configured on the host by a human maintainer. Core workflows currently function, though not every file has been audited line by line and parts remain experimental. Report any bugs or issues directly on [GitHub Issues](https://github.com/lutherinodio/search-engine/issues) or via `dispatch`.
 >
@@ -19,7 +19,7 @@ Requires `python3`. Activate the loopback bridge per host via `./scripts/start-b
 
 | Command | Purpose & Key Options |
 |---|---|
-| `scout` | Keyless web/news search (`10` default, `1–20` via `max_results`), `news`/`freshness`, multi-engine RRF `merge`, inline `fetch_top` (`0–5`), wiki/sitemap `site:<host>` mapping (`map_site`/`map_limit` `1–500`), query/topic guards (`<= 20` words). Leave `engines` omitted for broad search (`ddg`, `bing-rss`, `google-news`, `wikipedia`, `europepmc`, `hacker-news`, `stackexchange`, explicit `brave`, `google`, `reddit`, `quora`, `github`, `npm`, `openalex`). |
+| `scout` | Keyless web/news search (`10` default, `1–20` via `max_results`; defaults to `format: "readable"` Markdown, or `format: "auto"` for structured JSON), `news`/`freshness`, multi-engine RRF `merge`, inline `fetch_top` (`0–5`), wiki/sitemap `site:<host>` mapping (`map_site`/`map_limit` `1–500`), query/topic guards (`<= 20` words). Leave `engines` omitted for broad search (`ddg`, `bing-rss`, `google-news`, `wikipedia`, `europepmc`, `hacker-news`, `stackexchange`, explicit `brave`, `google`, `reddit`, `quora`, `github`, `npm`, `openalex`). |
 | `read` | Clean Markdown reader for HTML, GitHub repos/issues/PRs/`blob/`, npm, PyPI, arXiv, EuropePMC/PubMed, RSS/Atom, sitemaps, JSON, PDFs, and YouTube (`1` `url` or `1–12` `urls`). Defaults to `format: "readable"` (`auto`/`markdown`/`text` return structured JSON with `outline`, `next_offset`, `links`, and `verdict`); supports `query` section filtering, `distill: true`, `max_chars`/`offset` pagination, `include_links` (up to `200`), and `save: true` (`~/fetched-pages`). |
 | `pulse` | Direct X/Twitter status reading (tab + API/oEmbed) with Google News mentions fallback (`handle`, `url`, or `query`). |
 | `dispatch` | Re-tests failing engines/sites/fetches (`report`) or reviews saved reports (`action: "review"`) and files via `se-bridge` or returns a pre-filled GitHub Issue URL. |

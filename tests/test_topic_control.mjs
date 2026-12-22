@@ -44,7 +44,7 @@ const sandbox = {
       return new Response(JSON.stringify({
         ok: true,
         top_topic: hasGambling ? 'gambling' : (hasRust ? 'rust' : null),
-        allow_score: hasRust ? 0.62 : 0.11,
+        allow_score: allowList.length > 0 ? (hasRust ? 0.62 : 0.11) : null,
         block_score: hasGambling ? 0.59 : 0.04,
         blocked,
         reason: hasGambling ? "matches blocked topic 'gambling'" : (blocked ? 'outside allowed topics' : ''),
@@ -154,7 +154,7 @@ await assert.rejects(
 );
 
 // 3. Allowed query succeeds, stamps topic, and demotes off-topic SERP hit
-const okRes = await callTool('scout', { query: 'rust ownership borrow checker rules', engines: ['bing-rss'] });
+const okRes = await callTool('scout', { query: 'rust ownership borrow checker rules', engines: ['bing-rss'], format: 'auto' });
 assert.equal(okRes.topic, 'rust');
 assert.equal(okRes.results[0].url, 'https://doc.rust-lang.org/ownership');
 assert.ok(okRes.results.every(r => r.age === undefined && r.source_engine !== 'ddg-browser' && r.source_engine !== 'ddg'), 'search output must omit age and ddg source_engine tags');

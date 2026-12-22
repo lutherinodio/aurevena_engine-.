@@ -28,6 +28,20 @@ const sandbox = {
   location: new URL('http://127.0.0.1/worker.js'),
   fetch: async (url) => {
     const u = String(url);
+    if (u === 'http://127.0.0.1:8771/topic/score') {
+      return new Response(JSON.stringify({
+        ok: true,
+        top_topic: 'gambling',
+        allow_score: null,
+        block_score: 0.04,
+        blocked: false,
+        reason: '',
+        scores: { gambling: 0.04 }
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (u === 'http://127.0.0.1:8771/vet/hosts') {
+      return new Response(JSON.stringify({ ok: true, malicious: {} }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
     if (u.startsWith('https://news.google.com/rss/search')) {
       return new Response(rssXml(mockNewsItems), { status: 200, headers: { 'content-type': 'application/xml' } });
     }
@@ -76,7 +90,13 @@ const sandbox = {
       }
     },
     tabs: { query: async () => [], create: async () => { throw new Error('no tab'); }, remove: async () => {} },
-    antigem: { readFile: async () => { throw new Error('ENOENT'); } }
+    antigem: {
+      readFile: async ({ path: p }) => {
+        if (p === '~/.search-engine/bridge.json') return JSON.stringify({ url: 'http://127.0.0.1:8771', token: 'tok' });
+        if (p === '~/.search-engine/policy.json') return JSON.stringify({ mode: 'warn', allow: [], block: ['gambling'], models: {} });
+        throw new Error('ENOENT');
+      }
+    }
   }
 };
 sandbox.self = sandbox;
@@ -108,7 +128,7 @@ const callTool = (tool, args) => new Promise((resolve, reject) => {
 // 1. news: true with 0 news results falls back to web search cleanly (previously threw ReferenceError on newsExplicit)
 mockNewsItems = [];
 webCalls = 0;
-const n0 = await callTool('scout', { query: 'rust compiler release notes', news: true, max_results: 5 });
+const n0 = await callTool('scout', { query: 'rust compiler release notes', news: true, max_results: 5, format: 'auto' });
 assert.ok(webCalls >= 1, '0 news results triggers web fallback');
 assert.ok(n0.results.length >= 1, 'web fallback returns results when news is empty');
 
@@ -117,7 +137,7 @@ mockNewsItems = [
   { title: 'Rust Compiler Security Advisory', url: 'https://news1.example.org/rust-compiler-advisory', snippet: 'Rust compiler security advisory patch details released today.' }
 ];
 webCalls = 0;
-const n1 = await callTool('scout', { query: 'rust compiler security advisory', news: true, max_results: 5 });
+const n1 = await callTool('scout', { query: 'rust compiler security advisory', news: true, max_results: 5, format: 'auto' });
 assert.equal(webCalls, 0, 'explicit news: true with 1 result must not discard thin news for web fallback');
 assert.equal(n1.engine, 'google-news');
 assert.equal(n1.results.length, 1);
@@ -128,7 +148,7 @@ mockNewsItems = [
   { title: 'GN Item Two', url: 'https://gn2.example.org/item', snippet: 'Rust compiler release bulletin two.' }
 ];
 webCalls = 0;
-const n2 = await callTool('scout', { query: 'rust compiler bulletin', engines: ['google-news'], max_results: 5 });
+const n2 = await callTool('scout', { query: 'rust compiler bulletin', engines: ['google-news'], max_results: 5, format: 'auto' });
 assert.equal(webCalls, 0);
 assert.equal(n2.engine, 'google-news');
 assert.equal(n2.results.length, 2);
@@ -138,7 +158,7 @@ mockNewsItems = [
   { title: 'Auto Thin News', url: 'https://autonews.example.org/rust-release', snippet: 'Latest rust compiler release notes breaking update.' }
 ];
 webCalls = 0;
-const nAuto = await callTool('scout', { query: 'latest rust compiler release news 2026', max_results: 5 });
+const nAuto = await callTool('scout', { query: 'latest rust compiler release news 2026', max_results: 5, format: 'auto' });
 assert.ok(webCalls >= 1, 'auto-inferred news with <3 items falls back to web search');
 assert.ok(nAuto.results.some(r => r.url.includes('web1.example.org')), 'web fallback results included');
 
@@ -149,9 +169,10 @@ mockNewsItems = [
   { title: 'News Full Three', url: 'https://nf3.example.org/item', snippet: 'Rust compiler full coverage three.' }
 ];
 webCalls = 0;
-const n3 = await callTool('scout', { query: 'rust compiler full coverage', news: true, max_results: 5 });
+const n3 = await callTool('scout', { query: 'rust compiler full coverage', news: true, max_results: 5, format: 'auto' });
 assert.equal(webCalls, 0);
 assert.equal(n3.engine, 'google-news');
 assert.equal(n3.results.length, 3);
+assert.equal(n3.topic, undefined, 'block-only unblocked query must never get stamped with false gambling topic');
 
 console.log('ALL_NEWS_FALLBACK_TESTS_PASSED');

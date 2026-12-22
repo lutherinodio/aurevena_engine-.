@@ -330,17 +330,17 @@ const callTool = (tool, args) => new Promise((resolve, reject) => {
 });
 
 // 1. Explicit vertical search engines: github, npm, openalex
-const ghRes = await callTool('scout', { query: 'python interpreter', engines: ['github'] });
+const ghRes = await callTool('scout', { query: 'python interpreter', engines: ['github'], format: 'auto' });
 assert.equal(ghRes.engine, 'github');
 assert.equal(ghRes.results[0].url, 'https://github.com/python/cpython');
 assert.ok(ghRes.results[0].snippet.includes('64000') && ghRes.results[0].snippet.includes('PSF-2.0'));
 
-const npmRes = await callTool('scout', { query: 'onnxruntime binding', engines: ['npm'] });
+const npmRes = await callTool('scout', { query: 'onnxruntime binding', engines: ['npm'], format: 'auto' });
 assert.equal(npmRes.engine, 'npm');
 assert.equal(npmRes.results[0].url, 'https://www.npmjs.com/package/onnxruntime-node');
 assert.ok(npmRes.results[0].title.includes('v1.20.0'));
 
-const oaRes = await callTool('scout', { query: 'attention transformer mechanism', engines: ['openalex'], freshness: 'year' });
+const oaRes = await callTool('scout', { query: 'attention transformer mechanism', engines: ['openalex'], freshness: 'year', format: 'auto' });
 assert.equal(oaRes.engine, 'openalex');
 assert.equal(oaRes.results[0].url, 'https://arxiv.org/abs/1706.03762');
 assert.ok(oaRes.results[0].snippet.includes('Dominant sequence transduction models use attention'));
@@ -348,7 +348,7 @@ assert.ok(oaRes.results[0].snippet.includes('Dominant sequence transduction mode
 oa429 = true;
 let oaFallback;
 try {
-  oaFallback = await callTool('scout', { query: 'crossref fallback attention transformer', engines: ['openalex'], freshness: 'year' });
+  oaFallback = await callTool('scout', { query: 'crossref fallback attention transformer', engines: ['openalex'], freshness: 'year', format: 'auto' });
 } finally {
   oa429 = false;
 }
@@ -357,7 +357,7 @@ assert.equal(oaFallback.results[0].url, 'https://doi.org/10.48550/arXiv.1706.037
 assert.ok(oaFallback.results[0].snippet.includes('Crossref fallback abstract text.'));
 
 // 2. Auto-routing on site:github.com enriches without needing explicit engines
-const siteGh = await callTool('scout', { query: 'site:github.com cpython interpreter' });
+const siteGh = await callTool('scout', { query: 'site:github.com cpython interpreter', format: 'auto' });
 assert.ok(siteGh.results.some(r => r.url === 'https://github.com/python/cpython'));
 
 // 3. Dispatch engineCanary supports newly added vertical engines
@@ -508,7 +508,7 @@ assert.ok(readableEsc.includes('[A \\[B\\]](https://example.org/Path_%281%29)'),
 // 7. Full DuckDuckGo SPA features: rich extras (duck_assist, infobox, related_queries, did_you_mean),
 //    #more-results in-tab pagination for max_results > 10, Full DDG News vertical (iar=news), and tab cleanup on failure
 const bingCountBeforeDdg = bingCalls.length;
-const ddgRich = await callTool('scout', { query: 'Albert Einstein relativity physics theory', max_results: 15 });
+const ddgRich = await callTool('scout', { query: 'Albert Einstein relativity physics theory', max_results: 15, format: 'auto' });
 assert.equal(ddgRich.engine, 'ddg');
 assert.equal(ddgRich.results.length, 15, 'clicks #more-results inside same full DDG tab to satisfy max_results=15');
 assert.ok(ddgRich.duck_assist && ddgRich.duck_assist.untrusted === true && ddgRich.duck_assist.summary.includes('theoretical physicist'));
@@ -516,7 +516,7 @@ assert.ok(ddgRich.infobox && ddgRich.infobox.links[0].url === 'https://en.wikipe
 assert.deepEqual(ddgRich.related_queries, ['albert einstein biography', 'albert einstein equations']);
 assert.equal(ddgRich.did_you_mean, 'Including results for albert einstein');
 
-const ddgNews = await callTool('scout', { query: 'Anthropic Claude developer news update', news: true, engines: ['ddg'], freshness: 'day' });
+const ddgNews = await callTool('scout', { query: 'Anthropic Claude developer news update', news: true, engines: ['ddg'], freshness: 'day', format: 'auto' });
 assert.equal(ddgNews.news, true);
 assert.equal(ddgNews.engine, 'ddg');
 assert.equal(ddgNews.results.length, 3);

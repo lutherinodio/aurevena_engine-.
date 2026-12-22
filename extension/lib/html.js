@@ -217,8 +217,27 @@ function wrapCodeDelim(inner) {
 }
 
 function imgDimAttr(tag, name) {
-  const m = String(tag || '').match(new RegExp('\\b' + name + '=(?:"(\\d+)"|\'(\\d+)\'|(\\d+))', 'i'));
+  const m = String(tag || '').match(new RegExp('\\b' + name + '=(?:"(\\d+(?:\\.\\d+)?)(?:px)?"|\'(\\d+(?:\\.\\d+)?)(?:px)?\'|(\\d+(?:\\.\\d+)?)(?:px)?\\b)', 'i'));
   return m ? Number(m[1] || m[2] || m[3]) : 0;
+}
+
+function isTinySvgIcon(svg) {
+  if (
+    /\b(?:wds-icon|mw-ui-icon|vector-icon|octicon|icon)\b/i.test(svg) ||
+    /\baria-hidden=["']true["']/i.test(svg) ||
+    /<use\b/i.test(svg)
+  ) return true;
+  if (/\b(?:width|height)=["']?\d+(?:\.\d+)?r?em["']?/i.test(svg)) {
+    const emM = svg.match(/\b(?:width|height)=["']?(\d+(?:\.\d+)?)r?em["']?/i);
+    if (emM && Number(emM[1]) <= 3) return true;
+  }
+  const vb = svg.match(/\bviewBox=["']?\s*[-\d.]+\s+[-\d.]+\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)/i);
+  if (vb && Number(vb[1]) > 0 && Number(vb[1]) <= 48 && Number(vb[2]) > 0 && Number(vb[2]) <= 48) {
+    return true;
+  }
+  const w = imgDimAttr(svg, 'width');
+  const h = imgDimAttr(svg, 'height');
+  return (w > 0 && w <= 48) || (h > 0 && h <= 48);
 }
 
 function isTinyIconImg(tag, srcAbs) {
@@ -236,7 +255,8 @@ function isTinyIconImg(tag, srcAbs) {
 
 function stripReferenceSups(html) {
   return String(html || '')
-    .replace(/<sup\b[^>]*class="[^"]*\breference\b[^"]*"[^>]*>[\s\S]*?<\/sup>/gi, '')
+    .replace(/<sup\b[^>]*class="[^"]*\b(?:reference|sup)\b[^"]*"[^>]*>[\s\S]*?<\/sup>/gi, '')
+    .replace(/<sup\b[^>]*>\s*<a\b[^>]*>\s*(?:\[\s*\d+\s*\]|\d{1,3}(?:[-,\u2013]\d{1,3})?)\s*<\/a>\s*<\/sup>/gi, '')
     .replace(/<sup\b[^>]*>\s*(?:<small\b[^>]*>\s*)?<span\b[^>]*\bexplain\b[^>]*>W<\/span>(?:\s*<\/small>)?\s*<\/sup>/gi, '');
 }
 
@@ -517,14 +537,7 @@ export function htmlToMarkdown(html, baseUrl) {
     return '\n\uE000SE_CB_' + slot + '\uE000\n';
   });
   t = t.replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, (svg) => {
-    if (
-      /\b(?:wds-icon|mw-ui-icon|vector-icon|octicon|icon)\b/i.test(svg) ||
-      /\baria-hidden=["']true["']/i.test(svg) ||
-      /<use\b/i.test(svg)
-    ) return ' ';
-    const w = imgDimAttr(svg, 'width');
-    const h = imgDimAttr(svg, 'height');
-    if ((w > 0 && w <= 48) || (h > 0 && h <= 48)) return ' ';
+    if (isTinySvgIcon(svg)) return ' ';
     const slot = codeBlocks.length;
     codeBlocks.push('```svg\n' + svg.replace(/\s+/g, ' ').trim() + '\n```');
     return '\n\uE000SE_CB_' + slot + '\uE000\n';
@@ -678,6 +691,21 @@ export function htmlToMarkdown(html, baseUrl) {
     .replace(/^(?:\s*(?:Skip to (?:main )?content|Skip to search|Jump to (?:content|navigation)|Sign In)\s*\n+)+/i, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+  // Drop exact repeated long SEO-farm paragraphs outside code fences and headings.
+  const paras = out.split(/\n\n+/);
+  if (paras.length > 1) {
+    const seenParas = new Set();
+    const dedupParas = [];
+    for (const para of paras) {
+      const norm = para.replace(/\s+/g, ' ').trim().toLowerCase();
+      if (norm.length >= 120 && !/^#{1,6}\s|^\uE000SE_CB_|^[-*]\s|^\d+\.\s|^\|/.test(para)) {
+        if (seenParas.has(norm)) continue;
+        seenParas.add(norm);
+      }
+      dedupParas.push(para);
+    }
+    out = dedupParas.join('\n\n');
+  }
   if (codeBlocks.length > 0) {
     out = out.replace(/\uE000SE_CB_(\d+)\uE000/g, (_, idx) => codeBlocks[Number(idx)] || '');
   }

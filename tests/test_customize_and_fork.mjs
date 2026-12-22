@@ -197,6 +197,12 @@ assert.equal(resetRes.audit_entry.action, 'reset');
 const auditAfterReset = (await callTool('customize', { action: 'get' })).audit_log;
 assert.ok(Array.isArray(auditAfterReset) && auditAfterReset.length >= 3 && auditAfterReset.length <= 25);
 
+// Default format after reset returns human-readable Markdown for scout
+const sReadable = await callTool('scout', { query: 'rust ownership model alpha', engines: ['bing-rss'] });
+assert.ok(sReadable.content && sReadable.content[0] && sReadable.content[0].type === 'text', 'scout defaults to readable Markdown');
+assert.ok(sReadable.content[0].text.startsWith('# Search: rust ownership model alpha'));
+assert.ok(sReadable.content[0].text.includes('[Alpha One](https://one.example.org/a)'));
+
 // 4. Corpus inspection, canonical forget (+ vector cleanup), and confirm-gated clear
 await new Promise(r => setTimeout(r, 40));
 storageData['pages|vecs'] = {
