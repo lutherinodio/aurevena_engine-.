@@ -57,7 +57,7 @@ bridge_path = os.path.join(root, "bridge", "se-bridge")
 with open(bridge_path, "r", encoding="utf-8") as f:
     src = f.read()
 m_prev = re.search(r'^DEFAULT_ISSUE_REPO = "([^"]*)"', src, flags=re.MULTILINE)
-prev_repo = m_prev.group(1) if m_prev else "lutherinodio/search-engine"
+prev_repo = m_prev.group(1) if m_prev else "lutherinodio/aurevena_engine-."
 updated, n = re.subn(
     r'^DEFAULT_ISSUE_REPO = "[^"]*"',
     f'DEFAULT_ISSUE_REPO = "{owner_repo}"',

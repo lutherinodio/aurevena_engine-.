@@ -1375,7 +1375,7 @@ export async function toolCheckX(args) {
 
 const REPORT_STORE = 'se|reports';
 const REPORT_MAX = 20;
-const DEFAULT_ISSUE_REPO = 'lutherinodio/search-engine';
+const DEFAULT_ISSUE_REPO = 'lutherinodio/aurevena_engine-.';
 const REPORT_HINT = 'Hint: if this site or engine keeps failing, call dispatch {kind, target, detail} to verify and send it straight to the issue tracker.';
 
 function buildIssueFallbackUrl(report, repo) {

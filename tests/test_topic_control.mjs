@@ -170,7 +170,7 @@ assert.equal(issuePayloads.length, 1);
 bridgeIssueOnline = false;
 const rep2 = await callTool('dispatch', { kind: 'other', target: 'offline-fallback', detail: 'Bridge offline fallback test' });
 assert.equal(rep2.issue_submitted, false);
-assert.ok(rep2.issue_url.startsWith('https://github.com/lutherinodio/search-engine/issues/new?'));
+assert.ok(rep2.issue_url.startsWith('https://github.com/lutherinodio/aurevena_engine-./issues/new?'));
 
 // 5. save_dir allowlist blocks hidden/arbitrary directories outside ~/ and /sdcard/
 await assert.rejects(

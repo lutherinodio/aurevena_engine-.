@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-REPO_SLUG="${1:-lutherinodio/search-engine}"
+REPO_SLUG="${1:-lutherinodio/aurevena_engine-.}"
 MODEL_DIR="$ROOT/bridge/models/minilm"
 CE_MODEL_DIR="$ROOT/bridge/models/ce"
 DATA_DIR="$ROOT/extension/data"

@@ -20,7 +20,7 @@ Requires **`python3`** (`scripts/setup.sh` checks imports and prints missing ins
 
 ```bash
 chmod +x scripts/setup.sh scripts/start-bridge.sh
-./scripts/setup.sh [owner/repo]   # defaults to lutherinodio/search-engine
+./scripts/setup.sh [owner/repo]   # defaults to lutherinodio/aurevena_engine-.
 ```
 
 `setup.sh` is **idempotent** (safe to re-run after partial network failures; skips already-downloaded non-empty files):
@@ -57,7 +57,7 @@ Security guarantees:
 ## 4. Install Extension in AntiGem
 
 - **From Plugin Repository (downloads `extension/` only)**:
-  1. Open **App plugins -> Repositories**, enter `lutherinodio/search-engine` in **GitHub repository**, tap **Add repository**, then tap **Install** on **Aurevena Search**.
+  1. Open **App plugins -> Repositories**, enter `lutherinodio/aurevena_engine-.` in **GitHub repository**, tap **Add repository**, then tap **Install** on **Aurevena Search**.
   2. Toggle **Aurevena Search** **On** and enable it in each agent's **MCP settings**.
   3. Copy `extension/data/hagezi-multi.txt` from this repo into `~/extensions/<installed-folder>/data/` for offline HaGeZi host vetting.
 - **Manual ZIP or Forked Repo**:

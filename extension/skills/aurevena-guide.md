@@ -6,8 +6,8 @@ description: How to activate the local se-bridge connection and use Aurevena Sea
 # Aurevena Search Guide
 
 ## 0. Local Bridge Activation (`127.0.0.1:8771`)
-Core web/news `scout`, HTML/MediaWiki `read`, and `pulse` work standalone inside the extension (installed via **App plugins -> Repositories** with `lutherinodio/search-engine`). Activate the local bridge (`se-bridge`) per host when you need `pypdf` PDF extraction, `yt-dlp` YouTube transcripts, `MiniLM-L6` neural `distill: true` / rerank / semantic query-guard / topic-control, Python HTTP `/fetch` fallback, or automatic `gh` issue `dispatch`:
-1. If not already cloned (AntiGem repository installs download `extension/` only), clone `https://github.com/lutherinodio/search-engine` and run `./scripts/setup.sh` once (downloads `MiniLM-L6` INT8 `~23 MB` + HaGeZi list `~3.9 MB`, initializes `~/.search-engine/{bridge,policy}.json` with a random token; optionally copy `extension/data/hagezi-multi.txt` to your installed plugin's `data/` folder).
+Core web/news `scout`, HTML/MediaWiki `read`, and `pulse` work standalone inside the extension (installed via **App plugins -> Repositories** with `lutherinodio/aurevena_engine-.`). Activate the local bridge (`se-bridge`) per host when you need `pypdf` PDF extraction, `yt-dlp` YouTube transcripts, `MiniLM-L6` neural `distill: true` / rerank / semantic query-guard / topic-control, Python HTTP `/fetch` fallback, or automatic `gh` issue `dispatch`:
+1. If not already cloned (AntiGem repository installs download `extension/` only), clone `https://github.com/lutherinodio/aurevena_engine-.` and run `./scripts/setup.sh` once (downloads `MiniLM-L6` INT8 `~23 MB` + HaGeZi list `~3.9 MB`, initializes `~/.search-engine/{bridge,policy}.json` with a random token; optionally copy `extension/data/hagezi-multi.txt` to your installed plugin's `data/` folder).
 2. Run `./scripts/start-bridge.sh` (or `python3 bridge/se-bridge`) and verify `http://127.0.0.1:8771/health` returns `ok: true`.
 3. Never modify `~/.search-engine/policy.json`, `~/.search-engine/distrust.json`, or `~/.search-engine/bridge.json` unless explicitly asked by the host owner.
 

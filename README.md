@@ -10,7 +10,7 @@
 Aurevena Search pairs a standalone browser-extension MCP plugin (`scout`, `read`, `pulse`, `dispatch`, `customize`) with an optional loopback Python bridge (`se-bridge`) running quantized `MiniLM-L6` geometry, SSRF-pinned fetching, PDF/YouTube extraction, and local domain safety checks.
 
 > [!NOTE]
-> **AI-Authored · Human Setup · Experimental:** Built by AI agents and configured on the host by a human maintainer. Core workflows function under automated CI checks, though not every file has been audited line by line — read [Development & Legal Notice](#development--legal-notice) before public reuse, and report issues on [GitHub Issues](https://github.com/lutherinodio/search-engine/issues) or via `dispatch`.
+> **AI-Authored · Human Setup · Experimental:** Built by AI agents and configured on the host by a human maintainer. Core workflows function under automated CI checks, though not every file has been audited line by line — read [Development & Legal Notice](#development--legal-notice) before public reuse, and report issues on [GitHub Issues](https://github.com/lutherinodio/aurevena_engine-./issues) or via `dispatch`.
 
 > [!TIP]
 > **Visual Setup & License Explorer:** Open [`docs/index.html`](docs/index.html) in a browser for an interactive CSS GUI covering architecture, OS-specific bridge setup, config/env reference, and Apache-2.0 / GPL-3.0 / third-party license boundaries.
@@ -116,7 +116,7 @@ Requires `python3`. Start the loopback helper via `./scripts/start-bridge.sh [ow
 
 ### A. Plugin Repository (Recommended for AntiGem)
 1. Open **App plugins -> Repositories** in AntiGem.
-2. Enter `lutherinodio/search-engine` in **GitHub repository**, tap **Add repository**, then tap **Install** on **Aurevena Search**.
+2. Enter `lutherinodio/aurevena_engine-.` in **GitHub repository**, tap **Add repository**, then tap **Install** on **Aurevena Search**.
 3. Toggle **Aurevena Search** **On** under **Installed**, then select it in each agent's **MCP settings**.
 
 > **Note:** Repository installs download only `extension/` (`antigem-plugins.json`). For `se-bridge` (pinned Hugging Face commit `751bff3` `MiniLM-L6` ONNX with SHA-256 verification, PDFs, YouTube transcripts) and offline `hagezi-multi.txt` (`~3.9 MB`), clone this repo, run `./scripts/setup.sh` + `./scripts/start-bridge.sh` (see [SETUP.md](SETUP.md)), and copy `extension/data/hagezi-multi.txt` into the installed plugin's `data/` folder.
@@ -131,9 +131,9 @@ Requires `python3`. Start the loopback helper via `./scripts/start-bridge.sh [ow
 1. **AI Authorship & Audit Scope:** Code and documentation in this repository were generated with AI agents; a human maintainer (`lutherinodio`) selected the features, configured the host environment, and oversaw issue fixes. Automated syntax checks and unit tests run in CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)), but not every line of every module has been manually security-audited.
 2. **Copyright Scope (No Claim Over Pure AI Output):** Under U.S. copyright law (and U.S. Copyright Office guidance), material generated purely by AI from prompts without sufficient human expressive control or creative modification is **not copyrightable**. The Apache License 2.0 `Copyright 2026 lutherinodio` notice covers only original human-authored text, code edits, documentation, or creative selection/arrangement where legally protectable, and asserts no exclusive rights over unedited AI-generated code blocks.
 3. **No Warranty & No Liability ([`LICENSE`](LICENSE), Sections 7–9):** The software is provided **"AS IS"**, without express or implied warranties of security, accuracy, uptime, or fitness for a particular purpose. Contributors are not liable for damages arising from running, modifying, or redistributing this repository. Anyone distributing modified forks assumes sole responsibility for their own builds and warranties.
-4. **Trademarks & Forks ([`LICENSE`](LICENSE), Section 6):** Apache-2.0 grants no trademark rights. Redistributed or modified builds must not misrepresent themselves as official releases of `lutherinodio/search-engine` — use [`scripts/fork-setup.sh`](scripts/fork-setup.sh) to assign your own plugin ID, name, and issue tracker.
+4. **Trademarks & Forks ([`LICENSE`](LICENSE), Section 6):** Apache-2.0 grants no trademark rights. Redistributed or modified builds must not misrepresent themselves as official releases of `lutherinodio/aurevena_engine-.` — use [`scripts/fork-setup.sh`](scripts/fork-setup.sh) to assign your own plugin ID, name, and issue tracker.
 5. **External Search & Third-Party Licenses ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)):** Queries and fetched pages still contact external search engines and origin websites (which may enforce bot gates or terms of service), and extracted text is always marked `untrusted: true`. Optional model weights (`all-MiniLM-L6-v2`, Apache-2.0) and runtime blocklists (`HaGeZi`, GPL-3.0 data) are downloaded separately and remain governed by their upstream licenses.
-6. **Issue Reporting:** Found a bug, parser failure, or security concern? Open an issue directly on [GitHub Issues](https://github.com/lutherinodio/search-engine/issues) (never attach `~/.search-engine/bridge.json` or bearer tokens).
+6. **Issue Reporting:** Found a bug, parser failure, or security concern? Open an issue directly on [GitHub Issues](https://github.com/lutherinodio/aurevena_engine-./issues) (never attach `~/.search-engine/bridge.json` or bearer tokens).
 
 ## License & Notices
 

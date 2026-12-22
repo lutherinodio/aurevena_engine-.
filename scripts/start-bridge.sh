@@ -13,7 +13,7 @@ mkdir -p "$CFG_DIR"
 chmod 700 "$CFG_DIR"
 
 if [ ! -f "$CFG_FILE" ]; then
-  python3 "$BRIDGE_SCRIPT" --init "${1:-lutherinodio/search-engine}"
+  python3 "$BRIDGE_SCRIPT" --init "${1:-lutherinodio/aurevena_engine-.}"
   chmod 600 "$CFG_FILE"
 fi
 

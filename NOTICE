@@ -1,5 +1,5 @@
 Aurevena Search
-https://github.com/lutherinodio/search-engine
+https://github.com/lutherinodio/aurevena_engine-.
 Copyright 2026 lutherinodio (original human-authored contributions, documentation
 edits, and compilation selection/arrangement only).
 
@@ -24,7 +24,7 @@ and does not modify the terms of the License.
    location. The Apache License, Version 2.0 does not grant permission to use
    trade names, trademarks, service marks, or product names of the maintainer
    (including "Aurevena Search"). Do not misrepresent modified forks as official
-   releases of lutherinodio/search-engine; run:
+   releases of lutherinodio/aurevena_engine-.; run:
      ./scripts/fork-setup.sh <owner/repo> [plugin-id] [plugin-name]
    to assign your own plugin ID, display name, and issue-tracker repository.
 
