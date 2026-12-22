@@ -3,7 +3,7 @@
 
 Keyless web/news search, clean Markdown/PDF/YouTube reading, domain safety checks, `MiniLM-L6` INT8 geometric semantic reranking & orthogonal DPP distillation, `~27 KB` pure-NumPy/JS char/word n-gram `LogisticRegression` filtering, runtime user customization (`customize`), query-guard & topic-control MCP plugin + local Python bridge (`v1.32.2`).
 
-> **Development Note**: This project was built by AI agents, with code changes reviewed and the host environment/tooling set up by a human maintainer.
+> **Development Note**: Built by AI agents and configured on the host by a human maintainer. Core workflows currently function, though not every file has been audited line by line and parts remain experimental. Report any bugs or issues directly on [GitHub Issues](https://github.com/lutherinodio/search-engine/issues) or via `dispatch`.
 >
 > **Visual Setup & License Explorer**: Open [`docs/index.html`](docs/index.html) in a browser for an interactive CSS GUI covering architecture, OS-specific bridge setup, config/env reference, and Apache-2.0 / GPL-3.0 / third-party license boundaries.
 
