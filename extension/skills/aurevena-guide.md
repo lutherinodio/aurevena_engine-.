@@ -16,7 +16,7 @@ Core web/news `scout`, HTML/MediaWiki `read`, and `pulse` work standalone inside
 - **Read known URL(s) (HTML, PDF, GitHub repo/issue/PR/`blob`, npm, PyPI, arXiv, PubMed/EuropePMC, RSS/Atom, sitemap, YouTube, JSON)** -> `read({ url | urls, format?, query?, distill?, max_chars?, offset?, include_links?, save?, save_dir? })`
 - **X.com post, `@handle`, or live mention check** -> `pulse({ handle | url | query })`
 - **Broken site / failing engine report or review** -> `dispatch({ action?, kind?, target?, query?, detail? })`
-- **Persistent user preferences & local corpus/ML state** -> `customize({ action?, prefs?, url? })` (`get`, `set`, `reset`, `corpus_list`, `corpus_forget`, `corpus_clear`, `ml_stats`, `ml_reset`; survives repo updates without touching host security files)
+- **Persistent user preferences & local corpus/ML state** -> `customize({ action?, prefs?, url?, confirm? })` (`get`, `set`, `reset`, `corpus_list`, `corpus_forget`, `corpus_clear`, `ml_stats`, `ml_reset`; `corpus_clear` and `ml_reset` require `confirm: true`; survives repo updates without touching host security files)
 
 ## 2. Writing Clean `scout` Queries
 - State one focused question or clause in **<=20 words** (or a single specific >=7-char term like `"pytorch"`; >=3 chars when scoped with `site:<host>`; CJK >=8 chars or >=4 with `site:<host>`; unspaced Thai >=10 chars).

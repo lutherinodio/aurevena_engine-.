@@ -3,6 +3,8 @@
 // controls (policy.json, distrust.json, bridge.json, SSRF, HaGeZi) immutable.
 
 export const PREFS_STORE = 'se|prefs';
+export const PREFS_AUDIT_STORE = 'se|prefs_audit';
+export const PREFS_AUDIT_MAX = 25;
 export const VALID_PREF_FORMATS = new Set(['readable', 'auto', 'text', 'markdown']);
 
 export const DEFAULT_PREFS = Object.freeze({
@@ -127,6 +129,9 @@ export function validatePrefsPatch(patch, allowedEngines) {
         }
         if (!list.includes(norm)) list.push(norm);
       }
+      if (allowedEngines && list.length >= allowedEngines.size) {
+        throw new Error('invalid argument: default_exclude_engines would remove every engine');
+      }
       out[key] = list;
     }
   }
@@ -134,4 +139,23 @@ export function validatePrefsPatch(patch, allowedEngines) {
     throw new Error('invalid argument: prefs must contain at least one setting to update');
   }
   return out;
+}
+
+export function diffPrefs(prev, next) {
+  const changes = [];
+  for (const key of Object.keys(DEFAULT_PREFS)) {
+    const oldVal = prev ? prev[key] : undefined;
+    const newVal = next ? next[key] : undefined;
+    if (JSON.stringify(oldVal) !== JSON.stringify(newVal)) {
+      changes.push({ key, old: oldVal, new: newVal });
+    }
+  }
+  return changes;
+}
+
+export function appendAuditEntry(ring, entry, maxEntries = PREFS_AUDIT_MAX) {
+  const list = Array.isArray(ring) ? ring.slice() : [];
+  list.push(entry);
+  while (list.length > maxEntries) list.shift();
+  return list;
 }

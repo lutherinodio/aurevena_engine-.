@@ -90,7 +90,11 @@ import {
 } from './lib/corpus.js';
 import {
   DEFAULT_PREFS,
+  PREFS_AUDIT_MAX,
+  PREFS_AUDIT_STORE,
   PREFS_STORE,
+  appendAuditEntry,
+  diffPrefs,
   normalizePrefs,
   validatePrefsPatch,
   validateSaveDir
@@ -1505,15 +1509,17 @@ async function recordQueryClf(query, label, nowMs) {
           head: (fitRes && fitRes.head) || null
         };
         if (nextModel.ae || nextModel.clean_centroid) {
+          const trainedAt = Date.now();
+          nextModel.trainedAt = trainedAt;
           await chrome.storage.local.set({
             [QCLF_MODEL_STORE]: nextModel,
-            [QCLF_STORE]: { rows: data.rows, trainedCount: data.rows.length }
+            [QCLF_STORE]: { rows: data.rows, trainedCount: data.rows.length, trainedAt }
           });
           return;
         }
       } catch (e) { /* retrain on next batch */ }
     }
-    try { await chrome.storage.local.set({ [QCLF_STORE]: { rows: data.rows, trainedCount: data.trainedCount || 0 } }); } catch (e) { /* ignore */ }
+    try { await chrome.storage.local.set({ [QCLF_STORE]: { rows: data.rows, trainedCount: data.trainedCount || 0, trainedAt: data.trainedAt || null } }); } catch (e) { /* ignore */ }
   });
 }
 
@@ -1583,16 +1589,18 @@ async function collectClfRows(results, query) {
       try {
         const trained_model = trainClassifierLocal(data.rows.map(row => ({ x: row.x, y: row.y })));
         if (trained_model && (Array.isArray(trained_model.models) || trained_model.ae)) {
+          const trainedAt = Date.now();
           await chrome.storage.local.set({
-            [CLF_MODEL_STORE]: { classes: trained_model.classes || [], models: trained_model.models || [], ae: trained_model.ae || null, dim: trained_model.dim },
-            [CLF_STORE]: { rows: data.rows, trainedCount: data.rows.length }
+            [CLF_MODEL_STORE]: { classes: trained_model.classes || [], models: trained_model.models || [], ae: trained_model.ae || null, dim: trained_model.dim, trainedAt },
+            [CLF_STORE]: { rows: data.rows, trainedCount: data.rows.length, trainedAt }
           });
           data.trainedCount = data.rows.length;
+          data.trainedAt = trainedAt;
           trained = true;
         }
       } catch (e) { /* train next round */ }
     } else {
-      try { await chrome.storage.local.set({ [CLF_STORE]: { rows: data.rows, trainedCount: data.trainedCount || 0 } }); } catch (e) { /* ignore */ }
+      try { await chrome.storage.local.set({ [CLF_STORE]: { rows: data.rows, trainedCount: data.trainedCount || 0, trainedAt: data.trainedAt || null } }); } catch (e) { /* ignore */ }
     }
     return { data: data, trained: trained };
   });
@@ -1988,6 +1996,15 @@ const VALID_CUSTOMIZE_ACTIONS = new Set([
   'get', 'set', 'reset', 'corpus_list', 'corpus_forget', 'corpus_clear', 'ml_stats', 'ml_reset'
 ]);
 
+async function getPrefsAuditLog() {
+  try {
+    const obj = await chrome.storage.local.get(PREFS_AUDIT_STORE);
+    return obj && Array.isArray(obj[PREFS_AUDIT_STORE]) ? obj[PREFS_AUDIT_STORE] : [];
+  } catch (e) {
+    return [];
+  }
+}
+
 export async function toolCustomize(args) {
   const action = args && typeof args.action === 'string' && args.action.trim()
     ? args.action.trim().toLowerCase()
@@ -1997,25 +2014,43 @@ export async function toolCustomize(args) {
   }
   if (action === 'get') {
     const prefs = await getUserPrefs();
-    return { action: 'get', prefs: prefs, defaults: DEFAULT_PREFS, known_engines: KNOWN_ENGINES };
+    const auditLog = await getPrefsAuditLog();
+    return { action: 'get', prefs: prefs, defaults: DEFAULT_PREFS, known_engines: KNOWN_ENGINES, audit_log: auditLog };
   }
   if (action === 'set') {
     const patch = validatePrefsPatch(args && args.prefs, new Set(KNOWN_ENGINES));
     return queueStorageOp(PREFS_STORE, async () => {
       const cur = await getUserPrefs();
       const merged = normalizePrefs(Object.assign({}, cur, patch));
-      await chrome.storage.local.set({ [PREFS_STORE]: merged });
+      const changes = diffPrefs(cur, merged);
+      const payload = { [PREFS_STORE]: merged };
+      let auditEntry = null;
+      if (changes.length > 0) {
+        const ring = await getPrefsAuditLog();
+        auditEntry = { ts: Date.now(), action: 'set', changes };
+        payload[PREFS_AUDIT_STORE] = appendAuditEntry(ring, auditEntry, PREFS_AUDIT_MAX);
+      }
+      await chrome.storage.local.set(payload);
       prefsCache = merged;
       prefsCacheAt = Date.now();
-      return { ok: true, action: 'set', prefs: merged };
+      return Object.assign({ ok: true, action: 'set', prefs: merged }, auditEntry ? { audit_entry: auditEntry } : {});
     });
   }
   if (action === 'reset') {
     return queueStorageOp(PREFS_STORE, async () => {
+      const cur = await getUserPrefs();
+      const next = normalizePrefs(null);
+      const changes = diffPrefs(cur, next);
       await chrome.storage.local.remove(PREFS_STORE);
-      prefsCache = normalizePrefs(null);
+      let auditEntry = null;
+      if (changes.length > 0) {
+        const ring = await getPrefsAuditLog();
+        auditEntry = { ts: Date.now(), action: 'reset', changes };
+        await chrome.storage.local.set({ [PREFS_AUDIT_STORE]: appendAuditEntry(ring, auditEntry, PREFS_AUDIT_MAX) });
+      }
+      prefsCache = next;
       prefsCacheAt = Date.now();
-      return { ok: true, action: 'reset', prefs: prefsCache };
+      return Object.assign({ ok: true, action: 'reset', prefs: prefsCache }, auditEntry ? { audit_entry: auditEntry } : {});
     });
   }
   if (action === 'corpus_list') {
@@ -2026,23 +2061,66 @@ export async function toolCustomize(args) {
     return Object.assign({ action: 'corpus_forget' }, await forgetLocalCorpusUrl(targetUrl));
   }
   if (action === 'corpus_clear') {
+    if (!args || args.confirm !== true) {
+      throw new Error('invalid argument: corpus_clear requires confirm: true');
+    }
     return Object.assign({ action: 'corpus_clear' }, await clearLocalCorpus());
   }
   if (action === 'ml_stats') {
     const obj = await chrome.storage.local.get([CLF_STORE, CLF_MODEL_STORE, QCLF_STORE, QCLF_MODEL_STORE, 'se|triples']);
-    const clfData = obj && obj[CLF_STORE] && Array.isArray(obj[CLF_STORE].rows) ? obj[CLF_STORE].rows.length : 0;
-    const aqData = obj && obj[QCLF_STORE] && Array.isArray(obj[QCLF_STORE].rows) ? obj[QCLF_STORE].rows.length : 0;
+    const clfStore = obj && obj[CLF_STORE] && typeof obj[CLF_STORE] === 'object' ? obj[CLF_STORE] : {};
+    const clfRows = Array.isArray(clfStore.rows) ? clfStore.rows : [];
+    const clfTrainedCount = Number.isFinite(clfStore.trainedCount) ? clfStore.trainedCount : 0;
+    const clfModel = obj && obj[CLF_MODEL_STORE] && typeof obj[CLF_MODEL_STORE] === 'object' ? obj[CLF_MODEL_STORE] : null;
+    const clfFlaggedTotal = clfRows.filter(r => r && r.y && r.y !== 'clean').length;
+    const clfFlaggedSince = clfRows.slice(clfTrainedCount).filter(r => r && r.y && r.y !== 'clean').length;
+
+    const aqStore = obj && obj[QCLF_STORE] && typeof obj[QCLF_STORE] === 'object' ? obj[QCLF_STORE] : {};
+    const aqRows = Array.isArray(aqStore.rows) ? aqStore.rows : [];
+    const aqTrainedCount = Number.isFinite(aqStore.trainedCount) ? aqStore.trainedCount : 0;
+    const aqModel = obj && obj[QCLF_MODEL_STORE] && typeof obj[QCLF_MODEL_STORE] === 'object' ? obj[QCLF_MODEL_STORE] : null;
+    const aqFlaggedTotal = aqRows.filter(r => r && r.y !== undefined && r.y !== 0 && r.y !== 'clean').length;
+    const aqFlaggedSince = aqRows.slice(aqTrainedCount).filter(r => r && r.y !== undefined && r.y !== 0 && r.y !== 'clean').length;
+
     const triples = obj && Array.isArray(obj['se|triples']) ? obj['se|triples'].length : 0;
     return {
       action: 'ml_stats',
-      result_clf_rows: clfData,
-      result_clf_trained: !!(obj && obj[CLF_MODEL_STORE]),
-      query_clf_rows: aqData,
-      query_clf_trained: !!(obj && obj[QCLF_MODEL_STORE]),
-      rerank_triples: triples
+      result_clf_rows: clfRows.length,
+      result_clf_trained: !!clfModel,
+      query_clf_rows: aqRows.length,
+      query_clf_trained: !!aqModel,
+      rerank_triples: triples,
+      result_clf: {
+        rows: clfRows.length,
+        trained: !!clfModel,
+        trained_count: clfTrainedCount,
+        pending_rows: Math.max(0, clfRows.length - clfTrainedCount),
+        last_trained_at: (clfModel && clfModel.trainedAt) || clfStore.trainedAt || null,
+        dim: (clfModel && clfModel.dim) || null,
+        classes: (clfModel && Array.isArray(clfModel.classes)) ? clfModel.classes : [],
+        ae_threshold: (clfModel && clfModel.ae && typeof clfModel.ae.threshold === 'number') ? clfModel.ae.threshold : null,
+        flagged_total: clfFlaggedTotal,
+        flagged_since_last_train: clfFlaggedSince
+      },
+      query_clf: {
+        rows: aqRows.length,
+        trained: !!aqModel,
+        trained_count: aqTrainedCount,
+        pending_rows: Math.max(0, aqRows.length - aqTrainedCount),
+        last_trained_at: (aqModel && aqModel.trainedAt) || aqStore.trainedAt || null,
+        has_ae: !!(aqModel && aqModel.ae),
+        has_clean_centroid: !!(aqModel && aqModel.clean_centroid),
+        has_head: !!(aqModel && aqModel.head),
+        ae_threshold: (aqModel && aqModel.ae && typeof aqModel.ae.threshold === 'number') ? aqModel.ae.threshold : null,
+        blocked_total: aqFlaggedTotal,
+        blocked_since_last_train: aqFlaggedSince
+      }
     };
   }
   // action === 'ml_reset'
+  if (!args || args.confirm !== true) {
+    throw new Error('invalid argument: ml_reset requires confirm: true');
+  }
   await Promise.all([
     queueStorageOp(CLF_STORE, async () => { await chrome.storage.local.remove([CLF_STORE, CLF_MODEL_STORE]); }),
     queueStorageOp(QCLF_STORE, async () => { await chrome.storage.local.remove([QCLF_STORE, QCLF_MODEL_STORE]); }),

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { webcrypto } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 
 const extDir = process.env.SE_EXT_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../extension');
 const repoDir = path.resolve(extDir, '..');
@@ -128,6 +128,10 @@ await assert.rejects(() => callTool('customize', { action: 'set', prefs: { defau
 await assert.rejects(() => callTool('customize', { action: 'set', prefs: { default_exclude_engines: ['not-an-engine'] } }), /unknown engine/);
 await assert.rejects(() => callTool('customize', { action: 'set', prefs: { default_lang: 'en;rm' } }), /default_lang/);
 await assert.rejects(() => callTool('customize', { action: 'set', prefs: { default_format: 'html' } }), /default_format/);
+await assert.rejects(
+  () => callTool('customize', { action: 'set', prefs: { default_exclude_engines: g0.known_engines } }),
+  /remove every engine/
+);
 
 // 3. Persistent prefs drive scout/read behavior
 const setRes = await callTool('customize', {
@@ -163,65 +167,126 @@ assert.ok(!s1.results.some(r => r.source_engine === 'local-pages'), 'enable_loca
 assert.equal(rerankCalls, 0, 'enable_rerank=false skips /rerank bridge call');
 assert.equal(capturedWarns.length, 0, 'unexpected warnings: ' + capturedWarns.join(' | '));
 
+// Cache key isolation across customize defaults: changing max_results or exclude list must not serve stale hit
+const setRes2 = await callTool('customize', { action: 'set', prefs: { default_max_results: 3 } });
+assert.equal(setRes2.audit_entry.action, 'set');
+assert.deepEqual(
+  JSON.parse(JSON.stringify(setRes2.audit_entry.changes)),
+  [{ key: 'default_max_results', old: 2, new: 3 }]
+);
+const s2 = await callTool('scout', { query: 'rust ownership model alpha' });
+assert.notEqual(s2.cached, true, 'changing default_max_results must bypass old cached response');
+assert.equal(s2.results.length, 3, 'new default_max_results=3 applied');
+
+await callTool('customize', { action: 'set', prefs: { default_exclude_engines: ['ddg', 'hacker-news'] } });
+const s3 = await callTool('scout', { query: 'rust ownership model alpha' });
+assert.notEqual(s3.cached, true, 'changing default_exclude_engines must bypass old cached response');
+
 // default_format='auto' returns structured JSON doc (not readable wrapper) without passing format arg
 const r1 = await callTool('read', { url: 'https://one.example.org/a' });
 assert.equal(r1.format, 'markdown');
 assert.equal(r1.title, 'One Doc');
 assert.equal(r1.content, undefined);
 
-// Reset restores defaults
+// Reset restores defaults and records mutation audit entry
 const resetRes = await callTool('customize', { action: 'reset' });
 assert.equal(resetRes.prefs.default_max_results, 10);
 assert.equal(resetRes.prefs.enable_local_recall, true);
 assert.equal(resetRes.prefs.enable_rerank, true);
+assert.equal(resetRes.audit_entry.action, 'reset');
+const auditAfterReset = (await callTool('customize', { action: 'get' })).audit_log;
+assert.ok(Array.isArray(auditAfterReset) && auditAfterReset.length >= 3 && auditAfterReset.length <= 25);
 
-// 4. Corpus inspection, targeted forget, and full clear
+// 4. Corpus inspection, canonical forget (+ vector cleanup), and confirm-gated clear
 await new Promise(r => setTimeout(r, 40));
+storageData['pages|vecs'] = {
+  'https://local.example.org/rust-ownership/': [[0.1, 0.2, 0.3, 0.4]],
+  'https://one.example.org/a': [[1, 0, 0, 0]]
+};
 const cl0 = await callTool('customize', { action: 'corpus_list' });
 assert.equal(cl0.count, 2);
-const cf = await callTool('customize', { action: 'corpus_forget', url: 'https://local.example.org/rust-ownership' });
+const cf = await callTool('customize', { action: 'corpus_forget', url: 'https://local.example.org/rust-ownership/?render=1' });
 assert.equal(cf.removed, 1);
+assert.equal(cf.vecs_pruned, 1);
 assert.equal(cf.remaining, 1);
+assert.ok(!('https://local.example.org/rust-ownership/' in storageData['pages|vecs']));
 assert.equal((await callTool('customize', { action: 'corpus_list' })).count, 1);
 
-const cc = await callTool('customize', { action: 'corpus_clear' });
+await assert.rejects(() => callTool('customize', { action: 'corpus_clear' }), /requires confirm: true/);
+const cc = await callTool('customize', { action: 'corpus_clear', confirm: true });
 assert.equal(cc.cleared, 1);
 assert.equal((await callTool('customize', { action: 'corpus_list' })).count, 0);
 
-// 5. ML stats & reset
-storageData['se|clf'] = { rows: [{ u: 'x', x: [], y: 'clean', t: 1 }], trainedCount: 0 };
+// 5. ML observability stats & confirm-gated reset
+storageData['se|clf'] = {
+  rows: [
+    { u: 'https://a.example', x: [], y: 'clean', t: 1 },
+    { u: 'https://b.example', x: [], y: 'seo-spam', t: 2 }
+  ],
+  trainedCount: 1,
+  trainedAt: 1700000000000
+};
+storageData['se|clfmodel'] = {
+  classes: ['clean', 'seo-spam'],
+  models: [],
+  ae: { threshold: 0.42 },
+  dim: 12,
+  trainedAt: 1700000000000
+};
 storageData['se|triples'] = [{ q: 'a', t: [], s: [], ts: 1 }];
 const mls = await callTool('customize', { action: 'ml_stats' });
-assert.equal(mls.result_clf_rows, 1);
+assert.equal(mls.result_clf_rows, 2);
 assert.equal(mls.rerank_triples, 1);
-const mlr = await callTool('customize', { action: 'ml_reset' });
+assert.equal(mls.result_clf.trained_count, 1);
+assert.equal(mls.result_clf.pending_rows, 1);
+assert.equal(mls.result_clf.dim, 12);
+assert.equal(mls.result_clf.ae_threshold, 0.42);
+assert.equal(mls.result_clf.flagged_total, 1);
+assert.equal(mls.result_clf.flagged_since_last_train, 1);
+await assert.rejects(() => callTool('customize', { action: 'ml_reset' }), /requires confirm: true/);
+const mlr = await callTool('customize', { action: 'ml_reset', confirm: true });
 assert.equal(mlr.ok, true);
 assert.equal((await callTool('customize', { action: 'ml_stats' })).result_clf_rows, 0);
 
-// 6. Fork setup + package script verification in an isolated temp directory
+// 6. Fork setup idempotency + deterministic package script verification in an isolated temp directory
 const tmpFork = fs.mkdtempSync(path.join(os.tmpdir(), 'se-fork-test-'));
 try {
   fs.cpSync(path.join(repoDir, 'extension'), path.join(tmpFork, 'extension'), { recursive: true });
   fs.cpSync(path.join(repoDir, 'bridge'), path.join(tmpFork, 'bridge'), { recursive: true });
   fs.cpSync(path.join(repoDir, 'scripts'), path.join(tmpFork, 'scripts'), { recursive: true });
   fs.copyFileSync(path.join(repoDir, 'antigem-plugins.json'), path.join(tmpFork, 'antigem-plugins.json'));
+  fs.copyFileSync(path.join(repoDir, 'README.md'), path.join(tmpFork, 'README.md'));
+  fs.copyFileSync(path.join(repoDir, 'SETUP.md'), path.join(tmpFork, 'SETUP.md'));
 
   execFileSync('bash', [path.join(tmpFork, 'scripts/fork-setup.sh'), 'alice/custom-search', 'custom-search', 'Alice Search'], { encoding: 'utf8' });
+  // Second run must be idempotent across manifest, scripts, bridge, worker, and docs
+  execFileSync('bash', [path.join(tmpFork, 'scripts/fork-setup.sh'), 'bob/next-search', 'next-search', 'Bob Search'], { encoding: 'utf8' });
+
   const mFork = JSON.parse(fs.readFileSync(path.join(tmpFork, 'extension/manifest.json'), 'utf8'));
-  assert.equal(mFork.id, 'custom-search');
-  assert.equal(mFork.name, 'Alice Search');
-  assert.equal(mFork.homepage_url, 'https://github.com/alice/custom-search');
+  assert.equal(mFork.id, 'next-search');
+  assert.equal(mFork.name, 'Bob Search');
+  assert.equal(mFork.author, 'bob');
+  assert.equal(mFork.homepage_url, 'https://github.com/bob/next-search');
 
   const pFork = JSON.parse(fs.readFileSync(path.join(tmpFork, 'antigem-plugins.json'), 'utf8'));
-  assert.equal(pFork.name, 'alice plugins');
-  assert.equal(pFork.plugins[0].id, 'custom-search');
+  assert.equal(pFork.name, 'bob plugins');
+  assert.equal(pFork.plugins[0].id, 'next-search');
 
-  assert.ok(fs.readFileSync(path.join(tmpFork, 'bridge/se-bridge'), 'utf8').includes('DEFAULT_ISSUE_REPO = "alice/custom-search"'));
-  assert.ok(fs.readFileSync(path.join(tmpFork, 'extension/worker.js'), 'utf8').includes("const DEFAULT_ISSUE_REPO = 'alice/custom-search';"));
+  assert.ok(fs.readFileSync(path.join(tmpFork, 'bridge/se-bridge'), 'utf8').includes('DEFAULT_ISSUE_REPO = "bob/next-search"'));
+  assert.ok(fs.readFileSync(path.join(tmpFork, 'extension/worker.js'), 'utf8').includes("const DEFAULT_ISSUE_REPO = 'bob/next-search';"));
+  assert.ok(fs.readFileSync(path.join(tmpFork, 'scripts/setup.sh'), 'utf8').includes('bob/next-search'));
+  assert.ok(fs.readFileSync(path.join(tmpFork, 'extension/skills/aurevena-guide.md'), 'utf8').includes('bob/next-search'));
 
-  const outZip = path.join(tmpFork, 'dist/custom-search.zip');
-  execFileSync('bash', [path.join(tmpFork, 'scripts/package-extension.sh'), outZip], { encoding: 'utf8' });
-  assert.ok(fs.existsSync(outZip) && fs.statSync(outZip).size > 10000);
+  const outZip1 = path.join(tmpFork, 'dist/a.zip');
+  const outZip2 = path.join(tmpFork, 'dist/b.zip');
+  execFileSync('bash', [path.join(tmpFork, 'scripts/package-extension.sh'), outZip1], { encoding: 'utf8' });
+  const nowSec = Math.floor(Date.now() / 1000) + 10;
+  fs.utimesSync(path.join(tmpFork, 'extension/worker.js'), nowSec, nowSec);
+  execFileSync('bash', [path.join(tmpFork, 'scripts/package-extension.sh'), outZip2], { encoding: 'utf8' });
+  const sha1 = createHash('sha256').update(fs.readFileSync(outZip1)).digest('hex');
+  const sha2 = createHash('sha256').update(fs.readFileSync(outZip2)).digest('hex');
+  assert.equal(sha1, sha2, 'package-extension.sh must produce deterministic ZIPs');
+  assert.ok(fs.statSync(outZip1).size > 10000);
 } finally {
   fs.rmSync(tmpFork, { recursive: true, force: true });
 }

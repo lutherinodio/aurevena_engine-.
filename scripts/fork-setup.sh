@@ -35,6 +35,7 @@ with open(manifest_path, "r", encoding="utf-8") as f:
     manifest = json.load(f)
 manifest["id"] = plugin_id
 manifest["name"] = plugin_name
+manifest["author"] = owner
 manifest["homepage_url"] = f"https://github.com/{owner_repo}"
 with open(manifest_path, "w", encoding="utf-8") as f:
     json.dump(manifest, f, indent=2)
@@ -55,6 +56,8 @@ with open(repo_idx_path, "w", encoding="utf-8") as f:
 bridge_path = os.path.join(root, "bridge", "se-bridge")
 with open(bridge_path, "r", encoding="utf-8") as f:
     src = f.read()
+m_prev = re.search(r'^DEFAULT_ISSUE_REPO = "([^"]*)"', src, flags=re.MULTILINE)
+prev_repo = m_prev.group(1) if m_prev else "lutherinodio/search-engine"
 updated, n = re.subn(
     r'^DEFAULT_ISSUE_REPO = "[^"]*"',
     f'DEFAULT_ISSUE_REPO = "{owner_repo}"',
@@ -82,6 +85,30 @@ if wn != 1:
 with open(worker_path, "w", encoding="utf-8") as f:
     f.write(w_updated)
 
+swept = []
+if prev_repo and prev_repo != owner_repo:
+    for rel in (
+        os.path.join("scripts", "setup.sh"),
+        os.path.join("scripts", "start-bridge.sh"),
+        os.path.join("extension", "skills", "aurevena-guide.md"),
+        "README.md",
+        "SETUP.md",
+        os.path.join("docs", "index.html"),
+    ):
+        fp = os.path.join(root, rel)
+        if not os.path.isfile(fp):
+            continue
+        with open(fp, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+        new_lines = [
+            line if "Copyright" in line else line.replace(prev_repo, owner_repo)
+            for line in lines
+        ]
+        if new_lines != lines:
+            with open(fp, "w", encoding="utf-8") as f:
+                f.writelines(new_lines)
+            swept.append(rel)
+
 print(json.dumps({
     "owner_repo": owner_repo,
     "plugin_id": plugin_id,
@@ -90,6 +117,7 @@ print(json.dumps({
     "plugins_json": repo_idx_path,
     "bridge": bridge_path,
     "worker": worker_path,
+    "swept_files": swept,
 }, indent=2))
 PY
 

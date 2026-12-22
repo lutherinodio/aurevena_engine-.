@@ -229,7 +229,7 @@
       "name": "dispatch"
     },
     {
-      "description": "Modify persistent user preferences (default_max_results, default_lang, default_format, default_save_dir, default_distill, default_exclude_engines, enable_local_recall, enable_rerank) surviving repo updates, or inspect/prune local corpus pages and ML state. Never alters host security files (policy.json, distrust.json, bridge.json).",
+      "description": "Modify persistent user preferences (default_max_results, default_lang, default_format, default_save_dir, default_distill, default_exclude_engines, enable_local_recall, enable_rerank) surviving repo updates, or inspect/prune local corpus pages and ML state (corpus_clear and ml_reset require confirm: true). Never alters host security files (policy.json, distrust.json, bridge.json).",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -246,6 +246,10 @@
               "ml_reset"
             ],
             "type": "string"
+          },
+          "confirm": {
+            "description": "Required true for destructive actions (corpus_clear, ml_reset).",
+            "type": "boolean"
           },
           "prefs": {
             "additionalProperties": false,
@@ -308,5 +312,5 @@
     "scripting",
     "antigemFiles"
   ],
-  "version": "1.32.0"
+  "version": "1.32.1"
 }

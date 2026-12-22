@@ -189,11 +189,19 @@ export async function forgetLocalCorpusUrl(rawUrl) {
         kept.push(m);
       }
     }
-    if (removed > 0) {
+    let vecsPruned = 0;
+    for (const vk of Object.keys(vecMap)) {
+      const nvk = normalizeUrl(vk);
+      if (nvk === target || canonicalLocalKey(nvk) === canonTarget) {
+        delete vecMap[vk];
+        vecsPruned++;
+      }
+    }
+    if (removed > 0 || vecsPruned > 0) {
       await chrome.storage.local.set({ [PAGES_STORE]: { list: kept }, [PAGES_VEC_STORE]: vecMap });
       if (deadKeys.length > 0) await chrome.storage.local.remove(deadKeys);
     }
-    return { ok: true, removed, remaining: kept.length };
+    return { ok: true, canonical_url: canonTarget, removed, vecs_pruned: vecsPruned, remaining: kept.length };
   });
 }
 
