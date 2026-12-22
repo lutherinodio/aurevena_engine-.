@@ -15,7 +15,7 @@
   "manifest_version": 3,
   "mcp_tools": [
     {
-      "description": "Explore the web, code, packages, papers, or news in any language. Leave `engines` omitted for general queries (Full DuckDuckGo with DuckAssist, infobox, related_queries, sitelinks, more-results depth, and News vertical when `news: true`) — never pick `stackexchange`, `hacker-news`, `europepmc`, `wikipedia`, `brave`, `google`, `reddit`, `quora`, `github`, `npm`, or `openalex` for broad topics. Explicit `engines` target specialized sources: `[\"google\"]` (Web, sitelinks, ai_overview, PAA, related_queries), `[\"reddit\"]` / `[\"quora\"]`, `[\"github\"]` (repos), `[\"npm\"]` (packages), and `[\"openalex\"]` (papers + DOIs/PDFs). Supports `lang`, `freshness`, `news`, `merge`, `fetch_top` (0-5 inline reads), `verify`, `map_site`/`map_limit`, and ranking `context`. Operators (`site:`, `-term`) route cleanly; `site:\u003cwiki-or-wikidot\u003e` maps site paths in `site_map.paths[]`.",
+      "description": "Explore the web, code, packages, papers, or news in any language. Leave `engines` omitted for general queries (Full DuckDuckGo with DuckAssist, infobox, related_queries, sitelinks, more-results depth, and News vertical when `news: true`) — never pick `stackexchange`, `hacker-news`, `europepmc`, `wikipedia`, `brave`, `google`, `reddit`, `quora`, `github`, `npm`, `arxiv`, or `openalex` for broad topics. Explicit `engines` target specialized sources: `[\"google\"]` (Web, sitelinks, ai_overview, PAA, related_queries), `[\"reddit\"]` / `[\"quora\"]`, `[\"github\"]` (repos), `[\"npm\"]` (packages), `[\"arxiv\"]` (preprints, categories, IDs, PDF/DOI sitelinks), and `[\"openalex\"]` (papers + DOIs/PDFs). Supports `lang`, `freshness`, `news`, `merge`, `fetch_top` (0-5 inline reads), `verify`, `map_site`/`map_limit`, and ranking `context`. Operators (`site:`, `-term`) route cleanly; `site:\u003cwiki-or-wikidot\u003e` maps site paths in `site_map.paths[]`.",
       "inputSchema": {
         "properties": {
           "content_chars": {
@@ -31,7 +31,7 @@
             "type": "string"
           },
           "engines": {
-            "description": "Leave omitted for general web search. Do NOT pass stackexchange, hacker-news, europepmc, wikipedia, brave, google, reddit, quora, github, npm, or openalex for general queries.",
+            "description": "Leave omitted for general web search. Do NOT pass stackexchange, hacker-news, europepmc, wikipedia, brave, google, reddit, quora, github, npm, arxiv, or openalex for general queries.",
             "items": {
               "type": "string"
             },
@@ -321,5 +321,5 @@
     "scripting",
     "antigemFiles"
   ],
-  "version": "1.32.4"
+  "version": "1.33.0"
 }

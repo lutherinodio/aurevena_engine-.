@@ -247,6 +247,12 @@ export function validateSearchQuery(query) {
     throw new Error('invalid argument: query rejected [anomaly:mixed-script-spoof]: isolated non-Latin token embedded in Latin query');
   }
   if (alnumLen === 0 && validSiteHost) return;
+  const ARXIV_SINGLE_ID_SRC = '(?:(?:arxiv:\\s*)?\\d{4}\\.\\d{4,5}(?:v\\d+)?|(?:hep-(?:th|ph|lat|ex)|astro-ph|cond-mat|gr-qc|math-ph|nucl-(?:ex|th)|physics|quant-ph|cs|math|q-bio|q-fin|stat)(?:\\.[a-z-]+)?\\/\\d{7}(?:v\\d+)?)';
+  const ARXIV_ID_LIST_RE = new RegExp('^' + ARXIV_SINGLE_ID_SRC + '(?:\\s+' + ARXIV_SINGLE_ID_SRC + '){0,4}$', 'i');
+  if (ARXIV_ID_LIST_RE.test(withoutOps.trim())
+      && (/\barxiv:\s*\d{4}\.\d{4,5}/i.test(q) || /\//.test(withoutOps) || (validSiteHost && /(?:^|\.)arxiv\.org$/i.test(siteFilter)))) {
+    return;
+  }
 
   const latinAlpha = words.filter(w => /^[a-z]+$/.test(w));
   let zeroVowelCount = 0;
@@ -454,6 +460,10 @@ export function validateSearchQuery(query) {
   }
   const hasQuestionPrefix = /^(?:what|how|why|when|where|who|which|explain|does|do|is|are|can)\b/i.test(withoutOps);
   const hasContentAnchor = substantiveTokens.some(t => Array.from(t).length >= 4);
+  if (/\barxiv:\s*\d{4}\.\d{4,5}(?:v\d+)?\b/i.test(q)
+      || (validSiteHost && /(?:^|\.)arxiv\.org$/i.test(siteFilter) && /\b\d{4}\.\d{4,5}(?:v\d+)?\b/.test(withoutOps))) {
+    return;
+  }
   const minWeight = validSiteHost
     ? 1.3
     : ((hasQuestionPrefix && hasContentAnchor && infoBits >= 44)

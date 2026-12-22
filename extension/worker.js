@@ -63,6 +63,7 @@ import {
   classifySiteHost,
   discoverSitePages,
   rrfMerge,
+  searchArxiv,
   searchBingRss,
   searchBrave,
   searchDuckDuckGoBrowser,
@@ -562,10 +563,14 @@ export async function executeSearch(args, validatedQuery, retryState) {
   const explicitQuora = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('quora'));
   const siteGithub = !!(siteFilter && /(?:^|\.)github\.com$/i.test(siteFilter) && (!engFilter || engFilter.allowed.includes('github')));
   const siteNpm = !!(siteFilter && /(?:^|\.)npmjs\.com$/i.test(siteFilter) && (!engFilter || engFilter.allowed.includes('npm')));
-  const siteArxiv = !!(siteFilter && /(?:^|\.)arxiv\.org$/i.test(siteFilter) && (!engFilter || engFilter.allowed.includes('openalex')));
+  const siteArxiv = !!(siteFilter && /(?:^|\.)arxiv\.org$/i.test(siteFilter));
+  const arxivQueryHint = /\barxiv:\s*\d{4}\.\d{4,5}(?:v\d+)?\b|\bcat:(?:cs|stat|math|quant-ph|hep-(?:th|ph|lat|ex)|astro-ph|cond-mat|gr-qc|math-ph|nucl-(?:ex|th)|physics|q-bio|q-fin)(?:\.[a-z-]+)?\b/i.test(query);
   const explicitGithub = siteGithub || !!(engFilter && engFilter.explicit && engFilter.allowed.includes('github'));
   const explicitNpm = siteNpm || !!(engFilter && engFilter.explicit && engFilter.allowed.includes('npm'));
-  const explicitOpenAlex = siteArxiv || !!(engFilter && engFilter.explicit && engFilter.allowed.includes('openalex'));
+  const explicitArxiv = ((siteArxiv || arxivQueryHint) && (!engFilter || engFilter.allowed.includes('arxiv')))
+    || !!(engFilter && engFilter.explicit && engFilter.allowed.includes('arxiv'));
+  const explicitOpenAlex = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('openalex'))
+    || !!(siteArxiv && engFilter && !engFilter.allowed.includes('arxiv') && engFilter.allowed.includes('openalex'));
   const siteInfo = siteFilter ? classifySiteHost(siteFilter) : null;
   const siteDiscoveryTerms = siteFilter ? stripSearchOperators(query) : '';
   const siteDiscoveryPromise = (siteFilter && (siteInfo || mapSite || !siteDiscoveryTerms))
@@ -595,6 +600,7 @@ export async function executeSearch(args, validatedQuery, retryState) {
     ...(explicitQuora ? [{ name: 'quora', kind: 'browser', run: () => searchQuoraBrowser(query, poolSize, lang, freshness) }] : []),
     ...(explicitGithub ? [{ name: 'github', kind: 'api', run: () => searchGithubRepos(apiKwQuery, maxResults) }] : []),
     ...(explicitNpm ? [{ name: 'npm', kind: 'api', run: () => searchNpmRegistry(apiKwQuery, maxResults) }] : []),
+    ...(explicitArxiv ? [{ name: 'arxiv', kind: 'api', run: () => searchArxiv(query, maxResults, freshness) }] : []),
     ...(explicitOpenAlex ? [{ name: 'openalex', kind: 'api', run: () => searchOpenAlex(apiKwQuery, maxResults, freshness) }] : []),
     ...(seSiteExplicit ? [seEntry] : []),
     { name: 'ddg', kind: 'browser', run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness, { rich: true }) },
@@ -1715,6 +1721,11 @@ export async function engineCanary(name, query) {
     }
     case 'npm': {
       const r = await searchNpmRegistry(q, 3);
+      if (!r.length) throw new Error('canary returned no results for "' + q + '"');
+      return r;
+    }
+    case 'arxiv': {
+      const r = await searchArxiv(q, 3);
       if (!r.length) throw new Error('canary returned no results for "' + q + '"');
       return r;
     }

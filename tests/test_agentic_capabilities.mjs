@@ -10,6 +10,7 @@ const storageData = {};
 let messageHandler = null;
 let ghRepo403 = false;
 let oa429 = false;
+let lastArxivUrl = '';
 let ddgTabSeq = 100;
 const ddgTabs = {};
 const ddgExpanded = {};
@@ -135,6 +136,34 @@ const sandbox = {
           description: 'Read, split, merge, and extract PDF text in Python.'
         }
       }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (u.startsWith('https://export.arxiv.org/api/query')) {
+      lastArxivUrl = u;
+      return new Response(`<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <entry>
+    <id>http://arxiv.org/abs/1706.03762v7</id>
+    <title>Attention Is All You Need</title>
+    <published>2026-12-20T18:00:00Z</published>
+    <updated>2026-12-20T18:00:00Z</updated>
+    <summary>Dominant sequence transduction models are based on complex recurrent or convolutional neural networks.</summary>
+    <link href="http://arxiv.org/abs/1706.03762v7" rel="alternate" type="text/html"/>
+    <link href="http://arxiv.org/pdf/1706.03762v7" rel="related" type="application/pdf" title="pdf"/>
+    <arxiv:doi>10.48550/arXiv.1706.03762</arxiv:doi>
+    <arxiv:primary_category term="cs.CL"/>
+    <author><name>Ashish Vaswani</name></author>
+    <author><name>Noam Shazeer</name></author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2501.00001v1</id>
+    <title>Old Transformer Note</title>
+    <published>2025-01-05T10:00:00Z</published>
+    <summary>Older archival note outside the month window.</summary>
+    <link href="http://arxiv.org/abs/2501.00001v1" rel="alternate" type="text/html"/>
+    <arxiv:primary_category term="cs.LG"/>
+    <author><name>Jane Doe</name></author>
+  </entry>
+</feed>`, { status: 200, headers: { 'content-type': 'application/atom+xml' } });
     }
     if (u.startsWith('https://api.openalex.org/works')) {
       if (oa429) return new Response(JSON.stringify({ message: 'budget exhausted' }), { status: 429 });
@@ -345,6 +374,31 @@ assert.equal(oaRes.engine, 'openalex');
 assert.equal(oaRes.results[0].url, 'https://arxiv.org/abs/1706.03762');
 assert.ok(oaRes.results[0].snippet.includes('Dominant sequence transduction models use attention'));
 
+const arxRes = await callTool('scout', {
+  query: 'attention transformer cat:cs.CL -survey',
+  engines: ['arxiv'],
+  freshness: 'month',
+  format: 'auto'
+});
+assert.ok(lastArxivUrl.includes('cat%3Acs.CL') && lastArxivUrl.includes('AND') && lastArxivUrl.includes('ANDNOT') && lastArxivUrl.includes('sortBy=submittedDate'), 'arXiv query preserves cat:, boolean AND/ANDNOT, and freshness sort');
+assert.equal(arxRes.engine, 'arxiv');
+assert.equal(arxRes.results.length, 1, 'month freshness filter drops 2025 entry when 2026 entry matches');
+assert.equal(arxRes.results[0].url, 'https://arxiv.org/abs/1706.03762');
+assert.equal(arxRes.results[0].date, '2026-12-20');
+assert.ok(arxRes.results[0].snippet.includes('cs.CL') && arxRes.results[0].snippet.includes('Ashish Vaswani'));
+assert.ok(arxRes.results[0].sitelinks.some(s => s.title === 'PDF' && s.url === 'https://arxiv.org/pdf/1706.03762v7'));
+assert.ok(arxRes.results[0].sitelinks.some(s => s.title === 'DOI' && s.url === 'https://doi.org/10.48550/arXiv.1706.03762'));
+
+lastArxivUrl = '';
+const siteArx = await callTool('scout', { query: 'site:arxiv.org 1706.03762', format: 'auto' });
+assert.equal(siteArx.engine, 'arxiv');
+assert.ok(lastArxivUrl.includes('id_list=1706.03762'), 'site:arxiv.org routes direct ID queries to arXiv id_list');
+
+lastArxivUrl = '';
+const prefixArx = await callTool('scout', { query: 'arXiv:1706.03762v7', format: 'auto' });
+assert.equal(prefixArx.engine, 'arxiv');
+assert.ok(lastArxivUrl.includes('id_list=1706.03762v7'), 'arXiv:<id> passes query guard and routes to arXiv id_list');
+
 oa429 = true;
 let oaFallback;
 try {
@@ -365,6 +419,8 @@ const canGh = await callTool('dispatch', { action: 'report', kind: 'engine', tar
 assert.equal(canGh.status, 'not-reproduced');
 const canNpm = await callTool('dispatch', { action: 'report', kind: 'engine', target: 'npm', query: 'onnxruntime' });
 assert.equal(canNpm.status, 'not-reproduced');
+const canArx = await callTool('dispatch', { action: 'report', kind: 'engine', target: 'arxiv', query: 'transformer' });
+assert.equal(canArx.status, 'not-reproduced');
 const canOa = await callTool('dispatch', { action: 'report', kind: 'engine', target: 'openalex', query: 'attention' });
 assert.equal(canOa.status, 'not-reproduced');
 

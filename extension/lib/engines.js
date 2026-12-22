@@ -11,9 +11,9 @@ import {
 import { recordEngineStat } from './telemetry.js';
 
 // All engines are keyless: public APIs (wikipedia/europepmc/hacker-news/
-// stackexchange/google-news/bing-rss/github/npm/openalex) plus tab-based search
+// stackexchange/google-news/bing-rss/github/npm/arxiv/openalex) plus tab-based search
 // (ddg, brave/google/reddit/quora on explicit request). No API-key machinery.
-export const KNOWN_ENGINES = ['brave', 'ddg', 'google', 'reddit', 'quora', 'github', 'npm', 'openalex', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
+export const KNOWN_ENGINES = ['brave', 'ddg', 'google', 'reddit', 'quora', 'github', 'npm', 'arxiv', 'openalex', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
 
 export function pushResult(list, seen, item, maxResults) {
   if (!item || typeof item.title !== 'string' || typeof item.url !== 'string') return false;
@@ -51,7 +51,7 @@ export function pushResult(list, seen, item, maxResults) {
 
 export function rrfMerge(lists, maxResults, customWeights) {
   const WEIGHTS = Object.assign({
-    brave: 1, ddg: 1, google: 1, 'bing-rss': 1, github: 1.0, npm: 0.95, openalex: 0.95, 'wiki-api': 1.15, sitemap: 1.0,
+    brave: 1, ddg: 1, google: 1, 'bing-rss': 1, github: 1.0, npm: 0.95, arxiv: 1.0, openalex: 0.95, 'wiki-api': 1.15, sitemap: 1.0,
     reddit: 0.85, quora: 0.75, europepmc: 0.75, wikipedia: 0.5, 'hacker-news': 0.5, stackexchange: 0.5, 'google-news': 0.5
   }, customWeights || {});
   const scores = new Map();
@@ -1239,6 +1239,171 @@ async function searchCrossrefFallback(compact, cap, freshness, maxResults) {
     const rawAbs = typeof w.abstract === 'string' ? cleanText(w.abstract.replace(/<[^>]+>/g, ' ')) : '';
     const snippet = meta ? (rawAbs ? meta + ' — ' + rawAbs : meta) : rawAbs;
     if (pushResult(list, seen, { title, url: link, snippet, age }, maxResults)) break;
+  }
+  return list;
+}
+
+// Four days covers arXiv's Friday-Sunday UTC announcement freeze.
+const ARXIV_WINDOW_DAYS = { day: 4, week: 10, month: 35, year: 370 };
+const ARXIV_OLD_ID_RE = /\b(?:hep-(?:th|ph|lat|ex)|astro-ph|cond-mat|gr-qc|math-ph|nucl-(?:ex|th)|physics|quant-ph|cs|math|q-bio|q-fin|stat)(?:\.[A-Za-z-]+)?\/\d{7}(?:v\d+)?\b/gi;
+const ARXIV_NEW_ID_RE = /(?:\barxiv:\s*)?(\b\d{4}\.\d{4,5}(?:v\d+)?\b)/gi;
+
+export function buildArxivApiQuery(rawQuery, maxTerms = 5) {
+  let rem = String(rawQuery || '')
+    .replace(/(?:^|\s)(?:site|filetype|inurl|intitle):\S+/gi, ' ')
+    .trim();
+  const ids = [];
+  const addId = (id) => {
+    const clean = String(id || '').trim().replace(/^arxiv:\s*/i, '');
+    if (clean && !ids.includes(clean)) ids.push(clean);
+  };
+  rem = rem.replace(ARXIV_OLD_ID_RE, (m) => { addId(m); return ' '; });
+  rem = rem.replace(ARXIV_NEW_ID_RE, (_, id) => { addId(id); return ' '; });
+
+  const fields = [];
+  rem = rem.replace(/(?:^|\s)(cat|au|ti|abs):("[^"]+"|\S+)/gi, (_, prefix, val) => {
+    const key = prefix.toLowerCase();
+    const cleaned = val.replace(/^"|"$/g, '').replace(/[^A-Za-z0-9_.\- ]+/g, '').trim();
+    if (cleaned) {
+      fields.push(key + ':' + (cleaned.includes(' ') ? '"' + cleaned + '"' : cleaned));
+    }
+    return ' ';
+  });
+
+  const negs = [];
+  rem = rem.replace(/(?:^|\s)-([A-Za-z0-9_.-]{2,})/g, (_, tok) => {
+    if (!negs.includes(tok)) negs.push(tok);
+    return ' ';
+  });
+
+  const compact = distillLongQuery(rem.replace(/\s+/g, ' ').trim(), maxTerms) || rem.replace(/\s+/g, ' ').trim();
+  const termTokens = [];
+  for (const m of compact.matchAll(/[A-Za-z0-9][A-Za-z0-9_-]*/g)) {
+    const tok = m[0];
+    if (tok.length >= 2 && !/^(?:and|or|not|andnot)$/i.test(tok) && !termTokens.includes(tok)) {
+      termTokens.push(tok);
+    }
+  }
+  const positiveParts = fields.concat(termTokens.slice(0, maxTerms).map(t => 'all:' + t));
+  // arXiv's Lucene parser defaults bare whitespace to OR, so join clauses with explicit AND.
+  let searchQuery = positiveParts.join(' AND ');
+  if (searchQuery && negs.length > 0) {
+    searchQuery += ' ' + negs.slice(0, 4).map(t => 'ANDNOT all:' + t).join(' ');
+  }
+  return { idList: ids.slice(0, 10), searchQuery, termCount: termTokens.length };
+}
+
+function parseArxivAtom(xml) {
+  const entries = [];
+  const re = /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi;
+  let m;
+  while ((m = re.exec(String(xml || ''))) !== null) {
+    const block = m[1];
+    const idM = block.match(/<id[^>]*>([\s\S]*?)<\/id>/i);
+    const rawId = idM ? cleanText(idM[1]) : '';
+    const sumM = block.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i);
+    const rawSummary = sumM ? cleanText(sumM[1]) : '';
+    if (/\/api\/errors/i.test(rawId)) {
+      throw new Error('arxiv API error: ' + (rawSummary || rawId));
+    }
+    const titleM = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = titleM ? cleanText(titleM[1]) : '';
+    if (!title || !rawId) continue;
+
+    const absUrl = rawId.replace(/^http:\/\//i, 'https://').replace(/(\/abs\/[^?#]+?)v\d+$/i, '$1');
+    if (!isHttpUrl(absUrl)) continue;
+
+    const sitelinks = [];
+    const linkRe = /<link\b([^>]*)\/?>/gi;
+    let lm;
+    while ((lm = linkRe.exec(block)) !== null) {
+      const attrs = lm[1];
+      const titleAttr = (attrs.match(/\btitle=["']([^"']+)["']/i) || [])[1] || '';
+      const hrefAttr = (attrs.match(/\bhref=["']([^"']+)["']/i) || [])[1] || '';
+      if (/^pdf$/i.test(titleAttr) && hrefAttr) {
+        const pdfUrl = hrefAttr.replace(/^http:\/\//i, 'https://');
+        if (isHttpUrl(pdfUrl)) sitelinks.push({ title: 'PDF', url: pdfUrl });
+      }
+    }
+    const doiM = block.match(/<arxiv:doi[^>]*>([\s\S]*?)<\/arxiv:doi>/i);
+    if (doiM) {
+      const doiVal = cleanText(doiM[1]).replace(/^https?:\/\/doi\.org\//i, '');
+      if (doiVal) sitelinks.push({ title: 'DOI', url: 'https://doi.org/' + doiVal });
+    }
+
+    const pubM = block.match(/<published[^>]*>([\s\S]*?)<\/published>/i)
+      || block.match(/<updated[^>]*>([\s\S]*?)<\/updated>/i);
+    const pubRaw = pubM ? cleanText(pubM[1]) : '';
+    const pubDate = pubRaw && /^\d{4}-\d{2}-\d{2}/.test(pubRaw) ? pubRaw.slice(0, 10) : '';
+    const pubMs = pubRaw ? Date.parse(pubRaw) : NaN;
+
+    const pcatM = block.match(/<arxiv:primary_category\b[^>]*\bterm=["']([^"']+)["']/i)
+      || block.match(/<category\b[^>]*\bterm=["']([^"']+)["']/i);
+    const primaryCat = pcatM ? pcatM[1].trim() : '';
+
+    const authors = [];
+    const authRe = /<author\b[^>]*>[\s\S]*?<name[^>]*>([\s\S]*?)<\/name>[\s\S]*?<\/author>/gi;
+    let am;
+    while ((am = authRe.exec(block)) !== null) {
+      const nm = cleanText(am[1]);
+      if (nm) authors.push(nm);
+    }
+    const authorStr = authors.length > 3
+      ? authors.slice(0, 3).join(', ') + ' +' + (authors.length - 3)
+      : authors.join(', ');
+
+    const metaParts = [pubDate, primaryCat, authorStr].filter(Boolean);
+    const snippet = metaParts.length > 0
+      ? (rawSummary ? metaParts.join(' · ') + ' — ' + rawSummary : metaParts.join(' · '))
+      : rawSummary;
+
+    entries.push({
+      title,
+      url: absUrl,
+      snippet,
+      date: pubDate,
+      age: pubDate,
+      pubMs,
+      sitelinks
+    });
+  }
+  return entries;
+}
+
+export async function searchArxiv(query, maxResults, freshness) {
+  const cap = Math.min(Math.max(Number(maxResults) || 10, 5), 15);
+  const runOnce = async (maxTerms) => {
+    const built = buildArxivApiQuery(query, maxTerms);
+    if (!built.idList.length && !built.searchQuery) return { built, items: [] };
+    const params = [];
+    if (built.searchQuery) params.push('search_query=' + encodeURIComponent(built.searchQuery));
+    if (built.idList.length > 0) params.push('id_list=' + encodeURIComponent(built.idList.join(',')));
+    params.push('start=0', 'max_results=' + cap);
+    if (built.searchQuery) {
+      params.push('sortBy=' + (freshness ? 'submittedDate' : 'relevance'), 'sortOrder=descending');
+    }
+    const url = 'https://export.arxiv.org/api/query?' + params.join('&');
+    const { body } = await httpTextWithTlsFallback(url);
+    return { built, items: parseArxivAtom(body) };
+  };
+
+  let { built, items } = await runOnce(5);
+  if (items.length === 0 && !built.idList.length && built.termCount >= 4) {
+    ({ items } = await runOnce(3));
+  }
+  let filtered = items;
+  if (freshness && ARXIV_WINDOW_DAYS[freshness] && items.length > 0) {
+    const cutoff = Date.now() - ARXIV_WINDOW_DAYS[freshness] * 864e5;
+    const recent = items.filter(it => Number.isFinite(it.pubMs) && it.pubMs >= cutoff);
+    if (recent.length > 0) filtered = recent;
+  }
+  const list = [];
+  const seen = new Set();
+  for (const it of filtered) {
+    const item = { title: it.title, url: it.url, snippet: it.snippet };
+    if (it.date) { item.date = it.date; item.age = it.age; }
+    if (it.sitelinks && it.sitelinks.length > 0) item.sitelinks = it.sitelinks;
+    if (pushResult(list, seen, item, maxResults)) break;
   }
   return list;
 }

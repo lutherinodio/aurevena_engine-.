@@ -2,7 +2,7 @@
 
 **Search the web without API keys. Read pages without noise. Rerank locally without leaving your machine.**
 
-[![Version](https://img.shields.io/badge/version-v1.32.4-0ea5e9)](#commands-extensionmanifestjson)
+[![Version](https://img.shields.io/badge/version-v1.33.0-0ea5e9)](#commands-extensionmanifestjson)
 [![License](https://img.shields.io/badge/license-Apache--2.0-22c55e)](LICENSE)
 [![Bridge](https://img.shields.io/badge/se--bridge-127.0.0.1%3A8771-f59e0b)](#local-bridge-se-bridge-1270018771)
 [![MCP Tools](https://img.shields.io/badge/MCP_tools-5-6366f1)](#commands-extensionmanifestjson)
@@ -23,7 +23,7 @@ flowchart TB
   subgraph ExtBox["Runs Offline Inside Browser Extension"]
     direction LR
     Guard["Query & Topic Guards + HaGeZi"]
-    Engines["14 Engines + Site Mapper"]
+    Engines["15 Engines + Site Mapper"]
     Reader["HTML -> Markdown + ~27 KB LogReg"]
     Prefs["se|prefs + Local Corpus Cache"]
   end
@@ -55,7 +55,7 @@ Requires `python3`. Start the loopback helper via `./scripts/start-bridge.sh [ow
 
 | Command | Purpose & Key Options |
 | --- | --- |
-| `scout` | Keyless web/news search (`10` default, `1–20` via `max_results`; defaults to `format: "readable"` Markdown, or `format: "auto"` for structured JSON), `news`/`freshness`, multi-engine RRF `merge`, inline `fetch_top` (`0–5`), wiki/sitemap `site:<host>` mapping (`map_site`/`map_limit` `1–500`), query/topic guards (`<= 20` words). Leave `engines` omitted for general queries (`ddg`, `bing-rss`, `google-news`, `wikipedia`, `europepmc`, `hacker-news`, `stackexchange`, explicit `brave`, `google`, `reddit`, `quora`, `github`, `npm`, `openalex`). |
+| `scout` | Keyless web/news search (`10` default, `1–20` via `max_results`; defaults to `format: "readable"` Markdown, or `format: "auto"` for structured JSON), `news`/`freshness`, multi-engine RRF `merge`, inline `fetch_top` (`0–5`), wiki/sitemap `site:<host>` mapping (`map_site`/`map_limit` `1–500`), query/topic guards (`<= 20` words). Leave `engines` omitted for general queries (`ddg`, `bing-rss`, `google-news`, `wikipedia`, `europepmc`, `hacker-news`, `stackexchange`, explicit `brave`, `google`, `reddit`, `quora`, `github`, `npm`, `arxiv`, `openalex`). |
 | `read` | Clean Markdown reader for HTML, GitHub repos/issues/PRs/`blob/`, npm, PyPI, arXiv, EuropePMC/PubMed, RSS/Atom, sitemaps, JSON, PDFs, and YouTube (`1` `url` or `1–12` `urls`). Defaults to `format: "readable"` (`auto`/`markdown`/`text` return structured JSON with `outline`, `next_offset`, `links`, and `verdict`); supports `query` section filtering, `distill: true`, `max_chars`/`offset` pagination, `include_links` (up to `200`), and `save: true` (`~/fetched-pages`). |
 | `pulse` | Direct X/Twitter status reading (tab + API/oEmbed) with Google News mentions fallback (`handle`, `url`, or `query`). |
 | `dispatch` | Re-tests failing engines/sites/fetches (`report`) or reviews saved dispatches (`action: "review"`) and files via `se-bridge` or returns a pre-filled GitHub Issue URL. |
