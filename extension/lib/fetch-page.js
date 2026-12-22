@@ -303,6 +303,8 @@ function finalTitleFallback(parsed) {
   try { return decodeURIComponent(seg).replace(/[-_]+/g, ' ').trim(); } catch (e) { return seg; }
 }
 
+const GH_RESERVED_OWNERS = new Set(['topics', 'explore', 'orgs', 'settings', 'search', 'sponsors', 'trending', 'features', 'marketplace', 'pricing', 'login', 'signup', 'about', 'notifications', 'stars', 'issues', 'pulls']);
+
 function githubRawTarget(parsed) {
   if (parsed.hostname.toLowerCase() !== 'github.com') return null;
   const m = parsed.pathname.match(/^\/([^/]+)\/([^/]+)\/blob\/(.+)$/);
@@ -311,6 +313,254 @@ function githubRawTarget(parsed) {
     rawUrl: 'https://raw.githubusercontent.com/' + m[1] + '/' + m[2] + '/' + m[3],
     title: m[1] + '/' + m[2] + ': ' + decodeURIComponent(m[3].split('/').pop() || m[3]),
     isMarkdown: /\.(md|markdown|mdx)$/i.test(m[3])
+  };
+}
+
+function githubStructuredTarget(parsed) {
+  if (parsed.hostname.toLowerCase() !== 'github.com') return null;
+  const parts = parsed.pathname.split('/').filter(Boolean);
+  if (parts.length < 2) return null;
+  const owner = parts[0];
+  const repo = parts[1].replace(/\.git$/i, '');
+  if (!owner || !repo || GH_RESERVED_OWNERS.has(owner.toLowerCase())) return null;
+  if (parts.length === 2) {
+    return { kind: 'repo', owner, repo, canonical: 'https://github.com/' + owner + '/' + repo };
+  }
+  if (parts.length >= 4 && (parts[2] === 'issues' || parts[2] === 'pull') && /^\d+$/.test(parts[3])) {
+    return { kind: parts[2] === 'pull' ? 'pr' : 'issue', owner, repo, number: parts[3], canonical: 'https://github.com/' + owner + '/' + repo + '/' + parts[2] + '/' + parts[3] };
+  }
+  return null;
+}
+
+async function fetchGithubStructuredDoc(target) {
+  const ghHeaders = { accept: 'application/vnd.github+json' };
+  const apiBase = 'https://api.github.com/repos/' + encodeURIComponent(target.owner) + '/' + encodeURIComponent(target.repo);
+  if (target.kind === 'repo') {
+    const repo = await fetchJsonChecked(apiBase, { headers: ghHeaders }, 'github-repo', 10000);
+    if (!repo || !repo.full_name) return null;
+    let readme = '';
+    try {
+      const rmResp = await fetchWithTimeout(apiBase + '/readme', { headers: { accept: 'application/vnd.github.raw+json' } }, 8000);
+      if (rmResp && rmResp.ok) readme = (await rmResp.text()).trim();
+    } catch (e) { /* README optional */ }
+    const topics = Array.isArray(repo.topics) && repo.topics.length ? repo.topics.join(', ') : '';
+    const lines = [
+      '# ' + repo.full_name,
+      repo.description ? '\n' + repo.description : '',
+      '',
+      '- **Stars**: ' + (repo.stargazers_count || 0) + ' · **Forks**: ' + (repo.forks_count || 0) + ' · **Open Issues**: ' + (repo.open_issues_count || 0),
+      '- **Language**: ' + (repo.language || 'n/a') + ' · **License**: ' + (repo.license && repo.license.spdx_id ? repo.license.spdx_id : 'n/a') + ' · **Branch**: `' + (repo.default_branch || 'main') + '`'
+    ];
+    if (topics) lines.push('- **Topics**: ' + topics);
+    if (repo.homepage && isHttpUrl(repo.homepage)) lines.push('- **Homepage**: ' + repo.homepage);
+    if (repo.pushed_at) lines.push('- **Updated**: ' + String(repo.pushed_at).slice(0, 10));
+    if (readme) lines.push('', '---', '', readme);
+    const links = [];
+    if (repo.homepage && isHttpUrl(repo.homepage)) links.push({ title: 'Homepage', url: repo.homepage });
+    const fullText = lines.filter(l => l !== undefined).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    return {
+      url: target.canonical,
+      title: repo.full_name + (repo.description ? ' — ' + repo.description.slice(0, 80) : ''),
+      status: 200,
+      content_type: 'text/markdown',
+      source: 'github-api',
+      format: 'markdown',
+      language: detectLang(fullText, 'en'),
+      metadata: { stars: repo.stargazers_count, language: repo.language || '', license: repo.license ? repo.license.spdx_id : '', canonical: target.canonical },
+      links: links,
+      fullText: fullText
+    };
+  }
+  const issueUrl = apiBase + '/issues/' + target.number;
+  const issue = await fetchJsonChecked(issueUrl, { headers: ghHeaders }, 'github-issue', 10000);
+  if (!issue || !issue.title) return null;
+  let comments = [];
+  if (issue.comments > 0) {
+    try {
+      const rawC = await fetchJsonChecked(issueUrl + '/comments?per_page=12', { headers: ghHeaders }, 'github-comments', 8000);
+      if (Array.isArray(rawC)) comments = rawC;
+    } catch (e) { /* comments optional */ }
+  }
+  const labels = Array.isArray(issue.labels) ? issue.labels.map(l => l && l.name).filter(Boolean).join(', ') : '';
+  const kindLabel = target.kind === 'pr' ? 'Pull Request' : 'Issue';
+  const lines = [
+    '# ' + target.owner + '/' + target.repo + ' #' + target.number + ': ' + issue.title,
+    '',
+    '- **Type**: ' + kindLabel + ' · **State**: `' + (issue.state || 'unknown') + '` · **Author**: `@' + ((issue.user && issue.user.login) || 'unknown') + '`',
+    '- **Created**: ' + String(issue.created_at || '').slice(0, 10) + (issue.updated_at ? ' · **Updated**: ' + String(issue.updated_at).slice(0, 10) : '')
+  ];
+  if (labels) lines.push('- **Labels**: ' + labels);
+  if (issue.body) lines.push('', String(issue.body).trim());
+  if (comments.length > 0) {
+    lines.push('', '## Comments (' + comments.length + ')');
+    for (const c of comments) {
+      if (!c || !c.body) continue;
+      lines.push('', '### @' + ((c.user && c.user.login) || 'user') + ' (' + String(c.created_at || '').slice(0, 10) + ')', '', String(c.body).trim());
+    }
+  }
+  const fullText = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return {
+    url: target.canonical,
+    title: '#' + target.number + ' ' + issue.title + ' · ' + target.owner + '/' + target.repo,
+    status: 200,
+    content_type: 'text/markdown',
+    source: 'github-api',
+    format: 'markdown',
+    language: detectLang(fullText, 'en'),
+    metadata: { state: issue.state, author: (issue.user && issue.user.login) || '', published_time: issue.created_at || '', canonical: target.canonical },
+    links: [],
+    fullText: fullText
+  };
+}
+
+function npmPackageTarget(parsed) {
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  if (host !== 'npmjs.com') return null;
+  const m = parsed.pathname.match(/^\/package\/(@[^/]+\/[^/]+|[^/]+)(?:\/|$)/i);
+  if (!m) return null;
+  const pkg = decodeURIComponent(m[1]);
+  return { pkg, canonical: 'https://www.npmjs.com/package/' + pkg };
+}
+
+async function fetchNpmPackageDoc(target) {
+  const encoded = target.pkg.startsWith('@')
+    ? ('@' + target.pkg.slice(1).split('/').map(encodeURIComponent).join('%2F'))
+    : encodeURIComponent(target.pkg);
+  const data = await fetchJsonChecked('https://registry.npmjs.org/' + encoded, { headers: { accept: 'application/json' } }, 'npm-registry', 10000);
+  if (!data || !data.name) return null;
+  const latestVer = data['dist-tags'] && data['dist-tags'].latest ? data['dist-tags'].latest : '';
+  const verInfo = (latestVer && data.versions && data.versions[latestVer]) || {};
+  const depsCount = verInfo.dependencies ? Object.keys(verInfo.dependencies).length : 0;
+  const repoRaw = (verInfo.repository && verInfo.repository.url) || (data.repository && data.repository.url) || '';
+  const repoUrl = String(repoRaw).replace(/^git\+/, '').replace(/\.git$/i, '');
+  const keywords = Array.isArray(data.keywords) && data.keywords.length ? data.keywords.slice(0, 10).join(', ') : '';
+  const lines = [
+    '# ' + data.name + (latestVer ? '@' + latestVer : ''),
+    data.description ? '\n' + data.description : '',
+    '',
+    '- **License**: ' + (verInfo.license || data.license || 'n/a') + ' · **Dependencies**: ' + depsCount
+  ];
+  if (data.time && data.time[latestVer]) lines.push('- **Published**: ' + String(data.time[latestVer]).slice(0, 10));
+  if (isHttpUrl(data.homepage)) lines.push('- **Homepage**: ' + data.homepage);
+  if (isHttpUrl(repoUrl)) lines.push('- **Repository**: ' + repoUrl);
+  if (keywords) lines.push('- **Keywords**: ' + keywords);
+  if (typeof data.readme === 'string' && data.readme.trim() && data.readme.trim() !== 'ERROR: No README data found!') {
+    lines.push('', '---', '', data.readme.trim());
+  }
+  const links = [];
+  if (isHttpUrl(data.homepage)) links.push({ title: 'Homepage', url: data.homepage });
+  if (isHttpUrl(repoUrl)) links.push({ title: 'Repository', url: repoUrl });
+  const fullText = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return {
+    url: target.canonical,
+    title: data.name + (latestVer ? '@' + latestVer : '') + ' · npm',
+    status: 200,
+    content_type: 'text/markdown',
+    source: 'npm-registry',
+    format: 'markdown',
+    language: detectLang(fullText, 'en'),
+    metadata: { version: latestVer, license: String(verInfo.license || data.license || ''), canonical: target.canonical },
+    links: links,
+    fullText: fullText
+  };
+}
+
+function pypiPackageTarget(parsed) {
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  if (host !== 'pypi.org') return null;
+  const m = parsed.pathname.match(/^\/project\/([^/]+)(?:\/|$)/i);
+  if (!m) return null;
+  const pkg = decodeURIComponent(m[1]);
+  return { pkg, canonical: 'https://pypi.org/project/' + encodeURIComponent(pkg) + '/' };
+}
+
+async function fetchPypiPackageDoc(target) {
+  const data = await fetchJsonChecked('https://pypi.org/pypi/' + encodeURIComponent(target.pkg) + '/json', { headers: { accept: 'application/json' } }, 'pypi', 10000);
+  const info = data && data.info;
+  if (!info || !info.name) return null;
+  const lines = [
+    '# ' + info.name + (info.version ? ' ' + info.version : ''),
+    info.summary ? '\n' + info.summary : '',
+    '',
+    '- **License**: ' + (info.license || 'n/a') + (info.requires_python ? ' · **Requires Python**: `' + info.requires_python + '`' : '')
+  ];
+  if (info.author) lines.push('- **Author**: ' + info.author);
+  const links = [];
+  const urls = info.project_urls && typeof info.project_urls === 'object' ? info.project_urls : {};
+  for (const [label, href] of Object.entries(urls)) {
+    if (isHttpUrl(href)) {
+      lines.push('- **' + label + '**: ' + href);
+      if (links.length < 20) links.push({ title: label, url: href });
+    }
+  }
+  if (info.description && info.description.trim()) lines.push('', '---', '', info.description.trim());
+  const fullText = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return {
+    url: target.canonical,
+    title: info.name + (info.version ? ' ' + info.version : '') + ' · PyPI',
+    status: 200,
+    content_type: 'text/markdown',
+    source: 'pypi-json',
+    format: 'markdown',
+    language: detectLang(fullText, 'en'),
+    metadata: { version: info.version || '', author: info.author || '', canonical: target.canonical },
+    links: links,
+    fullText: fullText
+  };
+}
+
+function arxivAbsTarget(parsed) {
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  if (host !== 'arxiv.org') return null;
+  const m = parsed.pathname.match(/^\/abs\/([a-z-]+\/\d{7}|\d{4}\.\d{4,5}(?:v\d+)?)\/?$/i);
+  if (!m) return null;
+  return { id: m[1], canonical: 'https://arxiv.org/abs/' + m[1], pdfUrl: 'https://arxiv.org/pdf/' + m[1] };
+}
+
+async function fetchArxivAbsDoc(target) {
+  const { body, finalUrl, status } = await httpTextWithTlsFallback(target.canonical, { timeoutMs: 12000 });
+  if (!body || !/<meta[^>]+citation_title/i.test(body)) return null;
+  const metaAll = (name) => {
+    const out = [];
+    const re = new RegExp('<meta\\b[^>]*\\bname=["\']' + name + '["\'][^>]*\\bcontent=(?:"([^"]*)"|\'([^\']*)\')', 'gi');
+    let mm;
+    while ((mm = re.exec(body)) !== null) {
+      const val = cleanText(mm[1] !== undefined ? mm[1] : mm[2]);
+      if (val) out.push(val);
+    }
+    return out;
+  };
+  const title = metaAll('citation_title')[0] || ('arXiv:' + target.id);
+  const authors = metaAll('citation_author');
+  const dateStr = metaAll('citation_date')[0] || '';
+  const pdfUrl = metaAll('citation_pdf_url')[0] || target.pdfUrl;
+  const subjM = body.match(/<td\b[^>]*class="[^"]*subjects[^"]*"[^>]*>([\s\S]*?)<\/td>/i);
+  const subjects = subjM ? cleanText(subjM[1]) : '';
+  const absM = body.match(/<blockquote\b[^>]*class="[^"]*abstract[^"]*"[^>]*>([\s\S]*?)<\/blockquote>/i);
+  const abstract = absM ? cleanText(absM[1]).replace(/^Abstract:\s*/i, '') : '';
+  if (!abstract && authors.length === 0) return null;
+  const lines = [
+    '# ' + title,
+    '',
+    '- **arXiv ID**: `' + target.id + '`' + (dateStr ? ' · **Date**: ' + dateStr : ''),
+    authors.length ? '- **Authors**: ' + authors.slice(0, 20).join(', ') + (authors.length > 20 ? ' et al.' : '') : '',
+    subjects ? '- **Subjects**: ' + subjects : '',
+    '- **PDF**: ' + pdfUrl,
+    '',
+    '## Abstract',
+    abstract || 'No abstract extracted.'
+  ].filter(l => l !== '');
+  return {
+    url: finalUrl || target.canonical,
+    title: title,
+    status: status || 200,
+    content_type: 'text/markdown',
+    source: 'arxiv-abs',
+    format: 'markdown',
+    language: detectLang(abstract || title, 'en'),
+    metadata: { title, author: authors.slice(0, 5).join(', '), published_time: dateStr, canonical: target.canonical },
+    links: [{ title: 'PDF (' + target.id + ')', url: pdfUrl }],
+    fullText: lines.join('\n')
   };
 }
 
@@ -956,6 +1206,38 @@ export async function fetchPageDocument(parsed, format, options) {
     } catch (e) { /* fall back to standard HTML fetch */ }
   }
 
+  const ghStruct = githubStructuredTarget(parsed);
+  if (ghStruct) {
+    try {
+      const doc = await fetchGithubStructuredDoc(ghStruct);
+      if (doc) return doc;
+    } catch (e) { /* fall back to standard HTML fetch on 403/404 */ }
+  }
+
+  const npmPkg = npmPackageTarget(parsed);
+  if (npmPkg) {
+    try {
+      const doc = await fetchNpmPackageDoc(npmPkg);
+      if (doc) return doc;
+    } catch (e) { /* fall back to standard HTML fetch */ }
+  }
+
+  const pypiPkg = pypiPackageTarget(parsed);
+  if (pypiPkg) {
+    try {
+      const doc = await fetchPypiPackageDoc(pypiPkg);
+      if (doc) return doc;
+    } catch (e) { /* fall back to standard HTML fetch */ }
+  }
+
+  const arxivAbs = arxivAbsTarget(parsed);
+  if (arxivAbs) {
+    try {
+      const doc = await fetchArxivAbsDoc(arxivAbs);
+      if (doc) return doc;
+    } catch (e) { /* fall back to standard HTML fetch */ }
+  }
+
   if (parsed.hostname.toLowerCase() === 'news.google.com' && (parsed.pathname.startsWith('/rss/articles/') || parsed.pathname.startsWith('/articles/'))) {
     const fastTarget = await resolveGoogleNewsArticleUrl(parsed.href, 2500);
     if (fastTarget) {
@@ -1067,17 +1349,25 @@ async function parseFetchedBody(parsed, finalRespUrl, status, contentType, body,
   }
   const isJson = /json/i.test(contentType) && !isHtml;
   let text;
+  let outFormat = 'text';
   if (isHtml) {
     text = htmlToText(body);
   } else if (isJson) {
-    try { text = JSON.stringify(JSON.parse(body), null, 2); } catch (e) { text = body.trim(); }
+    try {
+      const pretty = JSON.stringify(JSON.parse(body), null, 2);
+      if (format !== 'text') {
+        text = '```json\n' + pretty + '\n```';
+        outFormat = 'markdown';
+      } else {
+        text = pretty;
+      }
+    } catch (e) { text = body.trim(); }
   } else {
     text = collapseWhitespace(body);
   }
 
   let finalText = text;
   let finalTitle = title;
-  let outFormat = 'text';
   let source = defaultSource;
   let metadata = null;
   let links = [];

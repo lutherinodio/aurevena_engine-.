@@ -233,13 +233,6 @@ def rerank_task(payload):
         return None
 
 
-def rerank_scores(query, texts):
-    resp = rerank_task({"query": query, "candidates": texts})
-    if resp is None or "error" in resp:
-        return None
-    return resp.get("scores")
-
-
 def _ip_is_public(ip):
     if isinstance(ip, ipaddress.IPv6Address):
         if ip.ipv4_mapped:

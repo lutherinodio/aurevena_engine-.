@@ -13,7 +13,7 @@ Core web/news `scout`, HTML/MediaWiki `read`, and `pulse` work standalone inside
 
 ## 1. Commands
 - **Web or news exploration** -> `scout({ query, max_results?, news?, freshness?, lang?, merge?, fetch_top?, content_chars?, verify?, map_site?, map_limit?, context? })`
-- **Read known URL(s) (HTML, PDF, GitHub `/blob/`, PubMed/EuropePMC, RSS/Atom, sitemap, YouTube)** -> `read({ url | urls, format?, query?, distill?, max_chars?, offset?, include_links?, save?, save_dir? })`
+- **Read known URL(s) (HTML, PDF, GitHub repo/issue/PR/`blob`, npm, PyPI, arXiv, PubMed/EuropePMC, RSS/Atom, sitemap, YouTube, JSON)** -> `read({ url | urls, format?, query?, distill?, max_chars?, offset?, include_links?, save?, save_dir? })`
 - **X.com post, `@handle`, or live mention check** -> `pulse({ handle | url | query })`
 - **Broken site / failing engine report or review** -> `dispatch({ action?, kind?, target?, query?, detail? })`
 
@@ -25,7 +25,7 @@ Core web/news `scout`, HTML/MediaWiki `read`, and `pulse` work standalone inside
 - `max_results` is clamped `1–20` (default `10`; aliases `limit` / `num_results` work) and `fetch_top` is clamped `0–5`.
 - Use `merge: true` for multi-engine RRF fusion (`context` boosts ranking relevance for follow-ups without altering outbound queries).
 - Use `site:<wiki-or-wikidot-host>` (`map_site: true` with search terms, or bare `site:<host>`, for full `site_map.paths[]`; targeted `site:<host> <terms>` filters `site_map.paths[]` to matching slugs only).
-- Leave `engines` omitted for general web queries. Never pass `stackexchange`, `hacker-news`, `europepmc`, `wikipedia`, `brave`, `google`, `reddit`, or `quora` for broad topics (`engines: ["google"]` runs Google Search with Web results + `ai_overview` + `sitelinks` + `people_also_ask` + `related_queries`; `engines: ["reddit"]` / `["quora"]` target Reddit discussions or Quora Q&A explicitly).
+- Leave `engines` omitted for general web queries. Never pass `stackexchange`, `hacker-news`, `europepmc`, `wikipedia`, `brave`, `google`, `reddit`, `quora`, `github`, `npm`, or `openalex` for broad topics (`engines: ["google"]` runs Google Search with Web results + `ai_overview` + `sitelinks` + `people_also_ask` + `related_queries`; `["reddit"]`/`["quora"]` search community Q&A; `["github"]`/`["npm"]`/`["openalex"]` query repositories, packages, or scholarly works + arXiv preprints).
 
 ## 3. Reading Pages, PDFs, and YouTube (`read`)
 - Default `format: "readable"` returns clean human-readable Markdown directly; pass `format: "auto"` (or `"markdown"` / `"text"`) when structured JSON fields (`next_offset`, `outline`, `links`, `verdict`) are needed.

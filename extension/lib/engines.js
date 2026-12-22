@@ -11,9 +11,9 @@ import {
 import { recordEngineStat } from './telemetry.js';
 
 // All engines are keyless: public APIs (wikipedia/europepmc/hacker-news/
-// stackexchange/google-news/bing-rss) plus tab-based search (ddg,
-// brave/google/reddit/quora on explicit request). No API-key machinery.
-export const KNOWN_ENGINES = ['brave', 'ddg', 'google', 'reddit', 'quora', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
+// stackexchange/google-news/bing-rss/github/npm/openalex) plus tab-based search
+// (ddg, brave/google/reddit/quora on explicit request). No API-key machinery.
+export const KNOWN_ENGINES = ['brave', 'ddg', 'google', 'reddit', 'quora', 'github', 'npm', 'openalex', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
 
 export function pushResult(list, seen, item, maxResults) {
   if (!item || typeof item.title !== 'string' || typeof item.url !== 'string') return false;
@@ -51,7 +51,7 @@ export function pushResult(list, seen, item, maxResults) {
 
 export function rrfMerge(lists, maxResults, customWeights) {
   const WEIGHTS = Object.assign({
-    brave: 1, ddg: 1, google: 1, 'bing-rss': 1, 'wiki-api': 1.15, sitemap: 1.0,
+    brave: 1, ddg: 1, google: 1, 'bing-rss': 1, github: 1.0, npm: 0.95, openalex: 0.95, 'wiki-api': 1.15, sitemap: 1.0,
     reddit: 0.85, quora: 0.75, europepmc: 0.75, wikipedia: 0.5, 'hacker-news': 0.5, stackexchange: 0.5, 'google-news': 0.5
   }, customWeights || {});
   const scores = new Map();
@@ -910,6 +910,162 @@ export async function searchStackExchange(query, maxResults, siteName) {
     }, maxResults)) break;
   }
   return gateByRelevance(query, list).slice(0, maxResults);
+}
+
+export async function searchGithubRepos(query, maxResults) {
+  const cleanQ = String(query || '').replace(/(?:^|\s)site:[^\s]+/gi, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleanQ) return [];
+  const cap = Math.min(Math.max(Number(maxResults) || 10, 5), 20);
+  const url = 'https://api.github.com/search/repositories?q=' + encodeURIComponent(cleanQ) + '&per_page=' + cap;
+  const data = await fetchJsonChecked(url, { headers: { accept: 'application/vnd.github+json' } }, 'github');
+  const items = Array.isArray(data && data.items) ? data.items : [];
+  const list = [];
+  const seen = new Set();
+  for (const r of items) {
+    if (!r || !r.full_name || !isHttpUrl(r.html_url)) continue;
+    const stars = typeof r.stargazers_count === 'number' ? r.stargazers_count : 0;
+    const lang = r.language ? r.language : '';
+    const lic = r.license && r.license.spdx_id && r.license.spdx_id !== 'NOASSERTION' ? r.license.spdx_id : '';
+    const meta = ['★' + stars, lang, lic].filter(Boolean).join(' · ');
+    const topics = Array.isArray(r.topics) && r.topics.length ? (' [' + r.topics.slice(0, 5).join(', ') + ']') : '';
+    const desc = cleanText(r.description || '');
+    const snippet = meta ? (desc ? meta + ' — ' + desc + topics : meta + topics) : (desc + topics);
+    if (pushResult(list, seen, {
+      title: r.full_name + (lang ? ' (' + lang + ')' : ''),
+      url: r.html_url,
+      snippet: snippet,
+      age: typeof r.pushed_at === 'string' ? r.pushed_at : (typeof r.updated_at === 'string' ? r.updated_at : '')
+    }, maxResults)) break;
+  }
+  return list;
+}
+
+export async function searchNpmRegistry(query, maxResults) {
+  const cleanQ = String(query || '').replace(/(?:^|\s)site:[^\s]+/gi, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleanQ) return [];
+  const cap = Math.min(Math.max(Number(maxResults) || 10, 5), 20);
+  const url = 'https://registry.npmjs.org/-/v1/search?text=' + encodeURIComponent(cleanQ) + '&size=' + cap;
+  const data = await fetchJsonChecked(url, { headers: { accept: 'application/json' } }, 'npm');
+  const objects = Array.isArray(data && data.objects) ? data.objects : [];
+  const list = [];
+  const seen = new Set();
+  for (const o of objects) {
+    const pkg = o && o.package;
+    if (!pkg || !pkg.name) continue;
+    const link = (pkg.links && isHttpUrl(pkg.links.npm)) ? pkg.links.npm : ('https://www.npmjs.com/package/' + pkg.name);
+    const ver = pkg.version ? ('v' + pkg.version) : '';
+    const kws = Array.isArray(pkg.keywords) && pkg.keywords.length ? (' [' + pkg.keywords.slice(0, 5).join(', ') + ']') : '';
+    const desc = cleanText(pkg.description || '');
+    const snippet = (ver ? ver + ' — ' : '') + desc + kws;
+    if (pushResult(list, seen, {
+      title: pkg.name + (ver ? ' (' + ver + ')' : ''),
+      url: link,
+      snippet: snippet,
+      age: typeof pkg.date === 'string' ? pkg.date : ''
+    }, maxResults)) break;
+  }
+  return list;
+}
+
+function openAlexAbstractFromIndex(inv) {
+  if (!inv || typeof inv !== 'object') return '';
+  const words = [];
+  for (const [token, positions] of Object.entries(inv)) {
+    if (!Array.isArray(positions)) continue;
+    for (const pos of positions) {
+      if (Number.isInteger(pos) && pos >= 0 && pos < 160) words[pos] = token;
+    }
+  }
+  return words.filter(Boolean).join(' ');
+}
+
+async function searchCrossrefFallback(compact, cap, freshness, maxResults) {
+  const nowYear = new Date().getUTCFullYear();
+  let filterPart = '';
+  if (freshness === 'day' || freshness === 'week' || freshness === 'month' || freshness === 'year') {
+    const minYear = freshness === 'year' ? nowYear - 1 : nowYear;
+    filterPart = '&filter=from-pub-date:' + minYear + '-01-01';
+  }
+  const url = 'https://api.crossref.org/works?query=' + encodeURIComponent(compact)
+    + '&rows=' + cap + filterPart
+    + '&select=DOI,title,URL,abstract,is-referenced-by-count,published,created,author';
+  const data = await fetchJsonChecked(url, {
+    headers: { accept: 'application/json' }
+  }, 'crossref');
+  const items = Array.isArray(data && data.message && data.message.items) ? data.message.items : [];
+  const list = [];
+  const seen = new Set();
+  for (const w of items) {
+    const title = Array.isArray(w && w.title) && typeof w.title[0] === 'string' ? cleanText(w.title[0]) : '';
+    const link = isHttpUrl(w && w.URL) ? w.URL : (w && w.DOI ? 'https://doi.org/' + encodeURI(String(w.DOI)) : '');
+    if (!title || !link) continue;
+    const parts = w.published && Array.isArray(w.published['date-parts']) && Array.isArray(w.published['date-parts'][0])
+      ? w.published['date-parts'][0]
+      : (w.created && Array.isArray(w.created['date-parts']) && Array.isArray(w.created['date-parts'][0]) ? w.created['date-parts'][0] : []);
+    const pubYear = parts[0] ? String(parts[0]) : '';
+    const age = parts.length >= 3
+      ? `${parts[0]}-${String(parts[1]).padStart(2, '0')}-${String(parts[2]).padStart(2, '0')}`
+      : (parts.length === 2 ? `${parts[0]}-${String(parts[1]).padStart(2, '0')}` : pubYear);
+    const cites = typeof w['is-referenced-by-count'] === 'number' ? w['is-referenced-by-count'] : 0;
+    const meta = (pubYear || '') + (cites ? ' · cited ' + cites + 'x' : '');
+    const rawAbs = typeof w.abstract === 'string' ? cleanText(w.abstract.replace(/<[^>]+>/g, ' ')) : '';
+    const snippet = meta ? (rawAbs ? meta + ' — ' + rawAbs : meta) : rawAbs;
+    if (pushResult(list, seen, { title, url: link, snippet, age }, maxResults)) break;
+  }
+  return list;
+}
+
+export async function searchOpenAlex(query, maxResults, freshness) {
+  const cleanQ = String(query || '').replace(/(?:^|\s)site:[^\s]+/gi, ' ').replace(/\s+/g, ' ').trim();
+  const compact = distillLongQuery(cleanQ, 5) || cleanQ;
+  if (!compact || compact.length < 2) return [];
+  const cap = Math.min(Math.max(Number(maxResults) || 10, 5), 15);
+  let filterPart = '';
+  const nowYear = new Date().getUTCFullYear();
+  if (freshness === 'day' || freshness === 'week' || freshness === 'month' || freshness === 'year') {
+    const minYear = freshness === 'year' ? nowYear - 1 : nowYear;
+    filterPart = '&filter=publication_year:>=' + minYear;
+  }
+  const url = 'https://api.openalex.org/works?search=' + encodeURIComponent(compact)
+    + '&per-page=' + cap + filterPart
+    + '&select=id,title,publication_year,publication_date,cited_by_count,primary_location,open_access,abstract_inverted_index';
+  let data;
+  try {
+    data = await fetchJsonChecked(url, { headers: { accept: 'application/json' } }, 'openalex');
+  } catch (err) {
+    // OpenAlex shares a small anonymous daily budget per IP (HTTP 429 on shared IPs); fall back to Crossref cleanly.
+    try {
+      return await searchCrossrefFallback(compact, cap, freshness, maxResults);
+    } catch (_) {
+      throw err;
+    }
+  }
+  const results = Array.isArray(data && data.results) ? data.results : [];
+  const list = [];
+  const seen = new Set();
+  for (const w of results) {
+    if (!w || typeof w.title !== 'string' || !w.title.trim()) continue;
+    const oaUrl = w.open_access && isHttpUrl(w.open_access.oa_url) ? w.open_access.oa_url : '';
+    const locUrl = w.primary_location && isHttpUrl(w.primary_location.landing_page_url) ? w.primary_location.landing_page_url : '';
+    const link = oaUrl || locUrl || (isHttpUrl(w.id) ? w.id : '');
+    if (!link) continue;
+    const cites = typeof w.cited_by_count === 'number' ? w.cited_by_count : 0;
+    const meta = (w.publication_year ? w.publication_year : '') + (cites ? ' · cited ' + cites + 'x' : '');
+    const abs = openAlexAbstractFromIndex(w.abstract_inverted_index);
+    const snippet = meta ? (abs ? meta + ' — ' + abs : meta) : abs;
+    if (pushResult(list, seen, {
+      title: cleanText(w.title),
+      url: link,
+      snippet: snippet,
+      age: typeof w.publication_date === 'string' ? w.publication_date : (w.publication_year ? String(w.publication_year) : '')
+    }, maxResults)) break;
+  }
+  if (!list.length) {
+    try {
+      return await searchCrossrefFallback(compact, cap, freshness, maxResults);
+    } catch (_) {}
+  }
+  return list;
 }
 
 export async function searchBingRss(query, maxResults) {

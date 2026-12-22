@@ -452,8 +452,13 @@ export function htmlToMarkdown(html, baseUrl) {
   });
   t = convertInfoboxes(t, baseUrl);
   t = convertTables(t, baseUrl);
-  t = t.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, code) => {
-    const langM = code.match(/<code\b[^>]*class="[^"]*\blanguage-([a-zA-Z0-9_+-]+)\b[^"]*"/i);
+  t = t.replace(/<div\b[^>]*class="[^"]*\bhighlight-source-([a-zA-Z0-9_+-]+)\b[^"]*"[^>]*>([\s\S]*?)<\/div>/gi, (_, srcLang, inner) => {
+    return inner.replace(/<pre\b/i, '<pre data-lang="' + srcLang + '"');
+  });
+  t = t.replace(/<pre\b([^>]*)>([\s\S]*?)<\/pre>/gi, (_, preAttrs, code) => {
+    const langM = preAttrs.match(/\bdata-lang=["']([a-zA-Z0-9_+-]+)["']/i)
+      || code.match(/<code\b[^>]*class="[^"]*\b(?:language|lang)-([a-zA-Z0-9_+-]+)\b[^"]*"/i)
+      || preAttrs.match(/\bclass="[^"]*\b(?:language|lang)-([a-zA-Z0-9_+-]+)\b[^"]*"/i);
     const langTag = langM ? langM[1].toLowerCase() : '';
     const cleanedCode = code
       .replace(/<br\b[^>]*>/gi, '\n')
@@ -472,9 +477,17 @@ export function htmlToMarkdown(html, baseUrl) {
     const line = wrapOuterItalic(inlineMarkdown(note, baseUrl));
     return line ? '\n' + line + '\n' : '\n';
   });
+  t = t.replace(/<summary\b[^>]*>([\s\S]*?)<\/summary>/gi, (_, sum) => {
+    const s = inlineMarkdown(sum, baseUrl);
+    return s ? '\n**' + s + '**\n' : '\n';
+  });
   t = t.replace(/<dt\b[^>]*>([\s\S]*?)<\/dt>/gi, (_, dt) => {
     const d = inlineMarkdown(dt, baseUrl);
     return d ? '\n**' + d + '**\n' : '\n';
+  });
+  t = t.replace(/<dd\b[^>]*>([\s\S]*?)<\/dd>/gi, (_, dd) => {
+    const d = inlineMarkdown(dd, baseUrl);
+    return d ? '\n: ' + d + '\n' : '\n';
   });
   t = convertImagesInHtml(t, baseUrl);
   t = t.replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, q) => {
@@ -572,7 +585,10 @@ export function htmlToMarkdown(html, baseUrl) {
     prevImgAlt = '';
     lines.push(ln);
   }
-  let out = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  let out = lines.join('\n')
+    .replace(/^(?:\s*(?:Skip to (?:main )?content|Skip to search|Jump to (?:content|navigation)|Sign In)\s*\n+)+/i, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
   if (codeBlocks.length > 0) {
     out = out.replace(/\uE000SE_CB_(\d+)\uE000/g, (_, idx) => codeBlocks[Number(idx)] || '');
   }
