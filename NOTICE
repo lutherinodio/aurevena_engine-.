@@ -1,0 +1,43 @@
+Aurevena Search
+https://github.com/lutherinodio/search-engine
+Copyright 2026 lutherinodio (original human-authored contributions, documentation
+edits, and compilation selection/arrangement only).
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+Pursuant to Section 4(d) of the Apache License, Version 2.0, this NOTICE file
+provides informational attribution, authorship scope, and redistribution notices
+and does not modify the terms of the License.
+
+1. AI-Authorship and Copyright Scope Notice
+   Source code, scripts, tests, and documentation in this repository were
+   generated with AI agents on a host environment configured by a human
+   maintainer (lutherinodio). Under U.S. copyright law and U.S. Copyright Office
+   copyrightability guidance, purely AI-generated outputs lacking sufficient
+   human expressive authorship or creative modification are not copyrightable.
+   No exclusive copyright claim is asserted over unedited AI-generated code
+   blocks; copyright notices apply solely to original human-authored expression,
+   manual edits, and legally protectable selection/arrangement where present.
+
+2. Modification, Fork, and Trademark Notice (Apache-2.0 Sections 4(b) and 6)
+   Downstream redistributors of modified versions must include prominent notices
+   stating which files were changed and retain this NOTICE file in a prominent
+   location. The Apache License, Version 2.0 does not grant permission to use
+   trade names, trademarks, service marks, or product names of the maintainer
+   (including "Aurevena Search"). Do not misrepresent modified forks as official
+   releases of lutherinodio/search-engine; run:
+     ./scripts/fork-setup.sh <owner/repo> [plugin-id] [plugin-name]
+   to assign your own plugin ID, display name, and issue-tracker repository.
+
+3. No-Audit and "AS IS" Operational Notice (Apache-2.0 Sections 7-9)
+   Automated syntax checks and unit tests run in continuous integration, but not
+   every line of every module has been manually security-audited. This software
+   is provided "AS IS" without warranties or SLAs. Users and downstream
+   redistributors assume all operational, security, and legal risks, including
+   compliance with upstream search engine and website terms of service.
+
+4. Third-Party Components
+   Separately downloaded model weights (all-MiniLM-L6-v2), runtime blocklist
+   data (HaGeZi Multi), Python/Node runtime dependencies, and fetched web or
+   MediaWiki content remain governed by their respective upstream licenses.
+   See THIRD_PARTY_NOTICES.md for pinned commits, SHA-256 digests, and
+   redistribution obligations.

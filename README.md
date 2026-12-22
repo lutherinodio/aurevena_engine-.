@@ -137,4 +137,4 @@ Requires `python3`. Start the loopback helper via `./scripts/start-bridge.sh [ow
 
 ## License & Notices
 
-Apache License 2.0 — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Apache License 2.0 — see [LICENSE](LICENSE), [NOTICE](NOTICE) (AI-authorship & modification scope), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
