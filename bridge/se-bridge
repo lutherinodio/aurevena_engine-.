@@ -5,6 +5,7 @@
 # ~/.search-engine/bridge.json.
 import argparse
 import hmac
+import http.client
 import io
 import ipaddress
 import json
@@ -14,6 +15,7 @@ import secrets
 import select
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -241,38 +243,95 @@ def _ip_is_public(ip):
             return False
         elif ip.teredo and (not ip.teredo[0].is_global or not ip.teredo[1].is_global):
             return False
-    return bool(ip.is_global and not ip.is_multicast and not ip.is_private and not ip.is_loopback and not ip.is_link_local)
+    return bool(
+        ip.is_global
+        and not ip.is_multicast
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
+
+def resolve_pinned_url(url):
+    u = urllib.parse.urlparse(str(url or ""))
+    if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
+        raise ValueError("non-public URL rejected")
+    host = u.hostname.rstrip(".")
+    port = u.port or (443 if u.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        raise ValueError("non-public URL rejected")
+    if not infos:
+        raise ValueError("non-public URL rejected")
+    pinned_ip = None
+    pinned_family = socket.AF_INET
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+        except ValueError:
+            raise ValueError("non-public URL rejected")
+        if not _ip_is_public(ip):
+            raise ValueError("non-public URL rejected")
+        if pinned_ip is None:
+            pinned_ip = str(ip)
+            pinned_family = info[0]
+    return u, host, port, pinned_ip, pinned_family
 
 
 def is_public_http_url(url):
     try:
-        u = urllib.parse.urlparse(url)
-    except Exception:
+        resolve_pinned_url(url)
+        return True
+    except ValueError:
         return False
-    if u.scheme not in ("http", "https") or not u.hostname:
-        return False
+
+
+def _connect_pinned_socket(pinned_family, pinned_ip, port, timeout, source_address=None):
+    addr = (pinned_ip, port, 0, 0) if pinned_family == socket.AF_INET6 else (pinned_ip, port)
+    sock = socket.socket(pinned_family, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    if source_address:
+        sock.bind(source_address)
     try:
-        infos = socket.getaddrinfo(u.hostname.rstrip("."), None)
-    except OSError:
-        return False
-    if not infos:
-        return False
-    for info in infos:
+        sock.connect(addr)
+        return sock
+    except Exception:
+        sock.close()
+        raise
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, host, port, pinned_ip, pinned_family, timeout=25):
+        super().__init__(host, port=port, timeout=timeout)
+        self._pinned_ip = pinned_ip
+        self._pinned_family = pinned_family
+
+    def connect(self):
+        # Dial the pre-validated IP directly so DNS cannot rebind between check and connect.
+        self.sock = _connect_pinned_socket(
+            self._pinned_family, self._pinned_ip, self.port, self.timeout, self.source_address
+        )
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host, port, pinned_ip, pinned_family, timeout=25, context=None):
+        ctx = context or ssl.create_default_context()
+        super().__init__(host, port=port, timeout=timeout, context=ctx)
+        self._pinned_ip = pinned_ip
+        self._pinned_family = pinned_family
+
+    def connect(self):
+        raw_sock = _connect_pinned_socket(
+            self._pinned_family, self._pinned_ip, self.port, self.timeout, self.source_address
+        )
         try:
-            ip = ipaddress.ip_address(info[4][0])
-        except ValueError:
-            return False
-        if not _ip_is_public(ip):
-            return False
-    return True
-
-
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+            self.sock = self._context.wrap_socket(raw_sock, server_hostname=self.host)
+        except Exception:
+            raw_sock.close()
+            raise
 
 
 def ssrf_safe_fetch(url, timeout=25, max_bytes=MAX_PDF_BYTES, headers=None):
@@ -281,18 +340,19 @@ def ssrf_safe_fetch(url, timeout=25, max_bytes=MAX_PDF_BYTES, headers=None):
     if headers:
         req_headers.update(headers)
     for _ in range(5):
-        if not is_public_http_url(current):
-            raise ValueError("non-public URL rejected")
-        req = urllib.request.Request(current, headers=dict(req_headers))
+        u, host, port, pinned_ip, pinned_family = resolve_pinned_url(current)
+        target = (u.path or "/") + (("?" + u.query) if u.query else "")
+        conn = (
+            _PinnedHTTPSConnection(host, port, pinned_ip, pinned_family, timeout=timeout)
+            if u.scheme == "https"
+            else _PinnedHTTPConnection(host, port, pinned_ip, pinned_family, timeout=timeout)
+        )
         try:
-            with _OPENER.open(req, timeout=timeout) as resp:
-                data = resp.read(max_bytes + 1)
-                if len(data) > max_bytes:
-                    raise ValueError("response exceeds %d byte cap" % max_bytes)
-                return current, resp.status, dict(resp.headers.items()), data
-        except urllib.error.HTTPError as e:
-            if e.code in (301, 302, 303, 307, 308):
-                loc = e.headers.get("Location") if e.headers else None
+            conn.request("GET", target, headers=dict(req_headers))
+            resp = conn.getresponse()
+            hdrs = dict(resp.getheaders())
+            if resp.status in (301, 302, 303, 307, 308):
+                loc = hdrs.get("Location") or hdrs.get("location")
                 if loc:
                     next_url = urllib.parse.urljoin(current, loc)
                     if urllib.parse.urlparse(next_url).netloc != urllib.parse.urlparse(current).netloc:
@@ -301,8 +361,12 @@ def ssrf_safe_fetch(url, timeout=25, max_bytes=MAX_PDF_BYTES, headers=None):
                                 del req_headers[h_key]
                     current = next_url
                     continue
-            data = e.read(max_bytes + 1)
-            return current, e.code, dict(e.headers.items()) if e.headers else {}, data[:max_bytes]
+            data = resp.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise ValueError("response exceeds %d byte cap" % max_bytes)
+            return current, resp.status, hdrs, data
+        finally:
+            conn.close()
     raise ValueError("too many redirects")
 
 

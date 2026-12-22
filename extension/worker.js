@@ -492,6 +492,7 @@ export async function executeSearch(args, validatedQuery, retryState) {
   const freshness = rawFresh || inferFreshness(query);
   const engFilter = buildEngineFilter(args, prefs.default_exclude_engines);
   const newsMode = resolveNewsMode(args, engFilter, query);
+  const newsExplicit = !!(args && args.news === true) || !!(engFilter && engFilter.explicit && engFilter.allowed.every(n => n === 'google-news'));
   const rawLang = args && typeof args.lang === 'string' ? args.lang.trim().toLowerCase().slice(0, 8) : '';
   const lang = rawLang || prefs.default_lang || detectLang(query);
   const context = args && typeof args.context === 'string' ? normalizeQueryText(stripSearchOperators(args.context)).slice(0, 300) : '';

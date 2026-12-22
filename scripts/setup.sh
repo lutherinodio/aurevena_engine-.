@@ -9,21 +9,48 @@ DATA_DIR="$ROOT/extension/data"
 mkdir -p "$MODEL_DIR" "$DATA_DIR" "$HOME/.search-engine"
 chmod 700 "$HOME/.search-engine"
 
+MINILM_REV="751bff37182d3f1213fa05d7196b954e230abad9"
+MINILM_ONNX_SHA256="afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1"
+MINILM_VOCAB_SHA256="07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+
+verify_sha256() {
+  local path="$1"
+  local want="$2"
+  python3 - "$path" "$want" <<'PY'
+import hashlib, sys
+path, want = sys.argv[1], sys.argv[2]
+h = hashlib.sha256()
+with open(path, "rb") as f:
+    for chunk in iter(lambda: f.read(65536), b""):
+        h.update(chunk)
+got = h.hexdigest()
+if got != want:
+    raise SystemExit(f"SHA-256 mismatch for {path}: got {got}, expected {want}")
+PY
+}
+
 download_if_missing() {
   local url="$1"
   local dest="$2"
+  local expected_sha="${3:-}"
   if [ -s "$dest" ]; then
-    echo "skip existing: $dest"
+    if [ -n "$expected_sha" ]; then
+      verify_sha256 "$dest" "$expected_sha"
+    fi
+    echo "verified existing: $dest"
     return 0
   fi
   local tmp="${dest}.tmp"
   curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 "$url" -o "$tmp"
+  if [ -n "$expected_sha" ]; then
+    verify_sha256 "$tmp" "$expected_sha"
+  fi
   mv "$tmp" "$dest"
 }
 
-echo "[1/4] Ensuring MiniLM-L6 INT8 ONNX + vocab.txt (~23 MB)..."
-download_if_missing "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model_quantized.onnx" "$MODEL_DIR/model_quantized.onnx"
-download_if_missing "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/vocab.txt" "$MODEL_DIR/vocab.txt"
+echo "[1/4] Ensuring pinned MiniLM-L6 INT8 ONNX + vocab.txt (~23 MB)..."
+download_if_missing "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/${MINILM_REV}/onnx/model_quantized.onnx" "$MODEL_DIR/model_quantized.onnx" "$MINILM_ONNX_SHA256"
+download_if_missing "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/${MINILM_REV}/vocab.txt" "$MODEL_DIR/vocab.txt" "$MINILM_VOCAB_SHA256"
 
 echo "[2/4] Ensuring HaGeZi Multi domain blocklist (~3.9 MB)..."
 download_if_missing "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/multi-onlydomains.txt" "$DATA_DIR/hagezi-multi.txt"
