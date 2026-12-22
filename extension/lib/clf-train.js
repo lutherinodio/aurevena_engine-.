@@ -39,12 +39,16 @@ function makeNormalSampler(seed) {
 }
 
 function roundTo(v, digits) {
+  if (!Number.isFinite(v)) return 0;
   const scale = 10 ** digits;
   return Math.round(v * scale) / scale;
 }
 
 export function trainLogreg(X, ys, classes, dim) {
-  const n = X.length;
+  if (!Array.isArray(X) || X.length === 0 || !Array.isArray(ys) || !Array.isArray(classes) || !Number.isInteger(dim) || dim <= 0) {
+    return [];
+  }
+  const n = Math.min(X.length, ys.length);
   const models = [];
   for (const cls of classes) {
     const w = new Float64Array(dim);
@@ -55,6 +59,7 @@ export function trainLogreg(X, ys, classes, dim) {
       let gradB = 0.0;
       for (let r = 0; r < n; r++) {
         const xr = X[r];
+        if (!xr || xr.length < dim) continue;
         let z = b;
         for (let i = 0; i < dim; i++) z += xr[i] * w[i];
         if (z > 30.0) z = 30.0;
@@ -79,19 +84,21 @@ export function trainLogreg(X, ys, classes, dim) {
 }
 
 export function trainAutoencoder(XClean, dim) {
-  const n = XClean.length;
-  if (n < 15 || dim <= 0) return null;
+  if (!Array.isArray(XClean) || XClean.length < 15 || !Number.isInteger(dim) || dim <= 0) return null;
+  const validRows = XClean.filter(xr => xr && xr.length >= dim);
+  const n = validRows.length;
+  if (n < 15) return null;
 
   const mean = new Float64Array(dim);
   for (let r = 0; r < n; r++) {
-    const xr = XClean[r];
+    const xr = validRows[r];
     for (let i = 0; i < dim; i++) mean[i] += xr[i];
   }
   for (let i = 0; i < dim; i++) mean[i] /= n;
 
   const std = new Float64Array(dim);
   for (let r = 0; r < n; r++) {
-    const xr = XClean[r];
+    const xr = validRows[r];
     for (let i = 0; i < dim; i++) {
       const d = xr[i] - mean[i];
       std[i] += d * d;
@@ -102,7 +109,7 @@ export function trainAutoencoder(XClean, dim) {
     std[i] = s < 0.1 ? 0.1 : s;
   }
 
-  const Xn = XClean.map(xr => {
+  const Xn = validRows.map(xr => {
     const row = new Float64Array(dim);
     for (let i = 0; i < dim; i++) row[i] = (xr[i] - mean[i]) / std[i];
     return row;
@@ -248,7 +255,7 @@ export function trainClassifierLocal(rows, mode = 'both') {
   const X = [];
   const ys = [];
   let dim = null;
-  for (const row of rows.slice(0, MAX_ROWS)) {
+  for (const row of rows.slice(-MAX_ROWS)) {
     if (!row || !Array.isArray(row.x) || row.x.length === 0) continue;
     if (!row.x.every(v => typeof v === 'number' && Number.isFinite(v))) continue;
     if (typeof row.y !== 'string' || !row.y) continue;

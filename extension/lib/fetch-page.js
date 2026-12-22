@@ -1,5 +1,5 @@
 import {
-  FETCH_TIMEOUT_MS, assertPublicUrl, bridgeRequest, decodeResponseBody, fetchJsonChecked, fetchWithTimeout, hostOf, httpText, httpTextWithTlsFallback, isHttpUrl, resolveGoogleNewsArticleUrl, sleep
+  FETCH_TIMEOUT_MS, assertPublicUrl, bridgeRequest, fetchJsonChecked, fetchWithTimeout, hostOf, httpText, httpTextWithTlsFallback, isHttpUrl, readCappedResponseBody, resolveGoogleNewsArticleUrl, sleep
 } from './net.js';
 import {
   WIKI_LANGS, applyCap, cleanText, collapseWhitespace, detectLang, extractHtmlLang,
@@ -60,8 +60,6 @@ function mediawikiParseUrl(apiBase, title) {
   return apiBase + '?action=parse&page=' + encodeURIComponent(title)
     + '&prop=text&formatversion=2&format=json&redirects=1';
 }
-
-let mediawikiLastError = '';
 
 async function mediawikiPlainText(apiBase, title) {
   const extractsUrl = apiBase + '?action=query&prop=extracts&explaintext=1'
@@ -341,7 +339,7 @@ async function fetchGithubStructuredDoc(target) {
     let readme = '';
     try {
       const rmResp = await fetchWithTimeout(apiBase + '/readme', { headers: { accept: 'application/vnd.github.raw+json' } }, 8000);
-      if (rmResp && rmResp.ok) readme = (await rmResp.text()).trim();
+      if (rmResp && rmResp.ok) readme = (await readCappedResponseBody(rmResp, apiBase + '/readme')).trim();
     } catch (e) { /* README optional */ }
     const topics = Array.isArray(repo.topics) && repo.topics.length ? repo.topics.join(', ') : '';
     const lines = [
@@ -518,7 +516,7 @@ function arxivAbsTarget(parsed) {
 }
 
 async function fetchArxivAbsDoc(target) {
-  const { body, finalUrl, status } = await httpTextWithTlsFallback(target.canonical, { timeoutMs: 12000 });
+  const { body, resp } = await httpTextWithTlsFallback(target.canonical, { timeoutMs: 12000 });
   if (!body || !/<meta[^>]+citation_title/i.test(body)) return null;
   const metaAll = (name) => {
     const out = [];
@@ -551,9 +549,9 @@ async function fetchArxivAbsDoc(target) {
     abstract || 'No abstract extracted.'
   ].filter(l => l !== '');
   return {
-    url: finalUrl || target.canonical,
+    url: (resp && resp.url) || target.canonical,
     title: title,
-    status: status || 200,
+    status: (resp && resp.status) || 200,
     content_type: 'text/markdown',
     source: 'arxiv-abs',
     format: 'markdown',
@@ -567,7 +565,7 @@ async function fetchArxivAbsDoc(target) {
 function feedXmlToMarkdown(xml, baseUrl) {
   const isAtom = /<feed\b/i.test(xml) && /<entry\b/i.test(xml);
   const feedTitleM = xml.match(/<(?:title)[^>]*>([\s\S]*?)<\/title>/i);
-  const feedTitle = feedTitleM ? collapseWhitespace(feedTitleM[1].replace(/<[^>]*>/g, '')) : '';
+  const feedTitle = feedTitleM ? cleanText(feedTitleM[1]) : '';
   const lines = [];
   if (feedTitle) lines.push('# ' + feedTitle, '');
   const links = [];
@@ -576,13 +574,13 @@ function feedXmlToMarkdown(xml, baseUrl) {
     let m;
     while ((m = re.exec(xml)) !== null && links.length < 30) {
       const e = m[1];
-      const title = collapseWhitespace(((e.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '').replace(/<[^>]*>/g, ''));
+      const title = cleanText((e.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '');
       const linkM = e.match(/<link\b[^>]*\bhref=(?:"([^"]*)"|'([^']*)')[^>]*>/i);
       const hrefRaw = linkM ? (linkM[1] !== undefined ? linkM[1] : linkM[2]) : '';
       let href = '';
       try { href = new URL(hrefRaw, baseUrl).href; } catch (err) { href = ''; }
-      const dateRaw = collapseWhitespace(((e.match(/<(?:updated|published)[^>]*>([\s\S]*?)<\/(?:updated|published)>/i) || [])[1] || '').replace(/<[^>]*>/g, ''));
-      const summary = collapseWhitespace(((e.match(/<(?:summary|content)[^>]*>([\s\S]*?)<\/(?:summary|content)>/i) || [])[1] || '').replace(/<[^>]*>/g, ' ')).slice(0, 400);
+      const dateRaw = cleanText((e.match(/<(?:updated|published)[^>]*>([\s\S]*?)<\/(?:updated|published)>/i) || [])[1] || '');
+      const summary = cleanText((e.match(/<(?:summary|content)[^>]*>([\s\S]*?)<\/(?:summary|content)>/i) || [])[1] || '').slice(0, 400);
       if (!title) continue;
       lines.push('## ' + (isHttpUrl(href) ? '[' + title + '](' + href + ')' : title));
       if (dateRaw) lines.push('*' + (parseDateLike(dateRaw, Date.now()) || dateRaw) + '*');
@@ -655,7 +653,8 @@ function extractAssignedJson(html, varName) {
   const start = html.indexOf('{', idx + varName.length);
   if (start < 0) return null;
   let depth = 0, inStr = false, esc = false;
-  for (let i = start; i < html.length; i++) {
+  const maxEnd = Math.min(html.length, start + 2000000);
+  for (let i = start; i < maxEnd; i++) {
     const ch = html[i];
     if (inStr) {
       if (esc) esc = false;
@@ -858,7 +857,16 @@ export async function fetchXStatus(st) {
 }
 
 export function detectBotGate(resp, body) {
-  const h = (name) => (resp && resp.headers && (typeof resp.headers.get === 'function' ? resp.headers.get(name) : resp.headers[name])) || '';
+  const rawHeaders = resp && resp.headers;
+  const h = (name) => {
+    if (!rawHeaders) return '';
+    if (typeof rawHeaders.get === 'function') return rawHeaders.get(name) || '';
+    const low = name.toLowerCase();
+    for (const k of Object.keys(rawHeaders)) {
+      if (k.toLowerCase() === low) return rawHeaders[k] || '';
+    }
+    return '';
+  };
   if (/challenge/i.test(h('cf-mitigated')) || /challenges\.cloudflare\.com\/turnstile|\/cdn-cgi\/challenge-platform/i.test(body)) {
     return 'Cloudflare Turnstile/JS challenge';
   }
@@ -1055,6 +1063,7 @@ export async function fetchPageDocument(parsed, format, options) {
     let article = null;
     let source = '';
     let outFormat = 'text';
+    let mwLastError = '';
     if (format !== 'text') {
       try {
         const md = await mediawikiMarkdown(mwTarget.apiBase, mwTarget.title, parsed.href);
@@ -1075,8 +1084,8 @@ export async function fetchPageDocument(parsed, format, options) {
           source = 'mediawiki-api';
         }
       } catch (e) {
-        mediawikiLastError = (e && e.message ? e.message : String(e));
-        console.warn('search-engine: mediawiki extract failed: ' + mediawikiLastError);
+        mwLastError = (e && e.message ? e.message : String(e));
+        console.warn('search-engine: mediawiki extract failed: ' + mwLastError);
       }
     }
     if (article) {
@@ -1092,12 +1101,7 @@ export async function fetchPageDocument(parsed, format, options) {
         fullText: article.text
       };
     }
-    // The api path is an optimization, not a gate: when it dies (403 bot
-    // rules on the worker fetch, missing TextExtracts, etc.) fall through to
-    // the standard path, whose rendered-tab fallback can still clear gates.
-    // mediawikiLastError is surfaced in the fetched doc's path metadata only
-    // via console — silent here by design.
-    if (mediawikiLastError) console.warn('search-engine: mediawiki api unavailable for ' + parsed.hostname + ': ' + mediawikiLastError + ' — falling back to standard fetch');
+    if (mwLastError) console.warn('search-engine: mediawiki api unavailable for ' + parsed.hostname + ': ' + mwLastError + ' — falling back to standard fetch');
   }
 
   const yt = youtubeVideoTarget(parsed);
@@ -1480,7 +1484,11 @@ async function parseFetchedBody(parsed, finalRespUrl, status, contentType, body,
       throw new Error('unsupported content type: application/pdf (start ~/se-bridge/se-bridge for pypdf extraction)');
     }
   }
-  const body = decodeResponseBody(resp, new Uint8Array(await resp.arrayBuffer()));
+  if (resp.ok && resp.status !== 202 && contentType && !/text\/|html|json|xml|javascript|yaml|toml|csv|ndjson/i.test(contentType)) {
+    try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (e) { /* ignore */ }
+    throw new Error('unsupported content type: ' + contentType + ' (not a text document)');
+  }
+  const body = await readCappedResponseBody(resp, finalRespUrl);
   const wafChallenge = !!(resp.headers.get('x-amzn-waf-action') || '').trim();
   const botGate = detectBotGate(resp, body);
   const emptyOrChallenge202 = resp.status === 202 && (wafChallenge || body.trim().length < 400);
@@ -1644,7 +1652,9 @@ export function formatReadableOutput(out) {
   if (Array.isArray(out.links) && out.links.length > 0) {
     lines.push('', '## Links (' + out.links.length + ')', '');
     for (const lk of out.links.slice(0, 30)) {
-      lines.push('- [' + (lk.title || lk.url) + '](' + lk.url + ')');
+      const linkTitle = String(lk.title || lk.url).replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+      const linkHref = String(lk.url || '').replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/\*/g, '%2A');
+      lines.push('- [' + linkTitle + '](' + linkHref + ')');
     }
     if (out.links.length > 30) lines.push('- ... (+' + (out.links.length - 30) + ' more links)');
   }

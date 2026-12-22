@@ -5,6 +5,7 @@ const VALID_TOPIC_MODES = new Set(['off', 'warn', 'block']);
 
 let policyCache = null;
 let policyAt = 0;
+let policyPending = null;
 
 function defaultPolicy() {
   return { mode: 'off', allow: [], block: [], models: {} };
@@ -33,44 +34,56 @@ export async function getTopicPolicy() {
   const now = Date.now();
   if (policyCache && now - policyAt < 5000) return policyCache;
   if (!policyCache && now - policyAt < 2000) return defaultPolicy();
-  try {
-    if (!chrome.antigem || typeof chrome.antigem.readFile !== 'function') {
-      policyAt = now;
-      return defaultPolicy();
-    }
-    const raw = await chrome.antigem.readFile({ path: TOPIC_POLICY_PATH, encoding: 'utf8' });
-    const parsed = JSON.parse(String(raw || ''));
-    if (!parsed || typeof parsed !== 'object') {
+  if (policyPending) return policyPending;
+  policyPending = (async () => {
+    const ts = Date.now();
+    try {
+      if (!chrome.antigem || typeof chrome.antigem.readFile !== 'function') {
+        policyAt = ts;
+        return defaultPolicy();
+      }
+      const raw = await chrome.antigem.readFile({ path: TOPIC_POLICY_PATH, encoding: 'utf8' });
+      const parsed = JSON.parse(String(raw || ''));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        policyCache = null;
+        policyAt = ts;
+        return defaultPolicy();
+      }
+      const rawMode = String(parsed.mode || '').trim().toLowerCase();
+      const mode = VALID_TOPIC_MODES.has(rawMode) ? rawMode : 'off';
+      const models = parsed.models && typeof parsed.models === 'object' && !Array.isArray(parsed.models) ? parsed.models : {};
+      policyCache = {
+        mode,
+        allow: normalizeTopicList(parsed.allow),
+        block: normalizeTopicList(parsed.block),
+        models
+      };
+      policyAt = ts;
+      return policyCache;
+    } catch (e) {
       policyCache = null;
-      policyAt = now;
+      policyAt = ts;
       return defaultPolicy();
+    } finally {
+      policyPending = null;
     }
-    const mode = VALID_TOPIC_MODES.has(parsed.mode) ? parsed.mode : 'off';
-    const models = parsed.models && typeof parsed.models === 'object' && !Array.isArray(parsed.models) ? parsed.models : {};
-    policyCache = {
-      mode,
-      allow: normalizeTopicList(parsed.allow),
-      block: normalizeTopicList(parsed.block),
-      models
-    };
-    policyAt = now;
-    return policyCache;
-  } catch (e) {
-    policyCache = null;
-    policyAt = now;
-    return defaultPolicy();
-  }
+  })();
+  return policyPending;
 }
 
 function relevantModelsForPolicy(models, policy) {
+  if (!models || typeof models !== 'object') return null;
   const picked = {};
   for (const t of policy.allow.concat(policy.block)) {
-    if (models && models[t]) picked[t] = models[t];
+    if (Object.prototype.hasOwnProperty.call(models, t) && models[t]) {
+      picked[t] = models[t];
+    }
   }
   return Object.keys(picked).length > 0 ? picked : null;
 }
 
 export async function evaluateQueryTopic(query) {
+  if (typeof query !== 'string' || !query.trim()) return null;
   const policy = await getTopicPolicy();
   if (policy.mode === 'off') return null;
   if (policy.allow.length === 0 && policy.block.length === 0) return null;
@@ -113,8 +126,10 @@ export async function demoteOffTopicResults(results, query) {
   const idxs = [];
   const texts = [];
   for (let i = 0; i < results.length && idxs.length < 20; i++) {
+    const r = results[i];
+    if (!r || typeof r !== 'object') continue;
     idxs.push(i);
-    texts.push(((results[i].title || '') + '. ' + (results[i].snippet || '')).slice(0, 500));
+    texts.push(((r.title || '') + '. ' + (r.snippet || '')).slice(0, 500));
   }
   if (idxs.length === 0) return results;
   const res = await bridgeRequest('/topic/score', {

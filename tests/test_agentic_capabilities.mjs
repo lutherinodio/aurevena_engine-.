@@ -308,6 +308,12 @@ await workerMod.evaluate();
 const htmlMod = await load('lib/html.js');
 const netMod = await load('lib/net.js');
 const corpusMod = await load('lib/corpus.js');
+const distillMod = await load('lib/distill.js');
+const hostVetMod = await load('lib/host-vet.js');
+const topicMod = await load('lib/topic-control.js');
+const guardMod = await load('lib/query-guard.js');
+const clfMod = await load('lib/clf-train.js');
+const fetchMod = await load('lib/fetch-page.js');
 
 const callTool = (tool, args) => new Promise((resolve, reject) => {
   messageHandler({ type: 'mcp_tool_call', tool, args }, {}, res => {
@@ -450,10 +456,47 @@ assert.equal(await netMod.namespace.cacheGet('se|q43|k1'), null);
 await netMod.namespace.cachePut('se|q43|k2', { ok: 2 }, 5000);
 assert.ok(!Object.prototype.hasOwnProperty.call(storageData['se|cidx'] || {}, 'se|q43|k1'), 'expired key pruned from se|cidx without racing cachePut');
 
-// 6. corpus.js unit behavior
+// 6. corpus.js unit behavior + concurrent indexPage serialization
 assert.equal(corpusMod.namespace.canonicalLocalKey('https://www.example.com/wiki/Page/?render=fresh&utm_source=x'), 'https://example.com/wiki/Page');
 const cleanedSnip = corpusMod.namespace.formatLocalSnippet('## Heading\n\n![Logo](https://cdn.example/a.png)\nRead [the docs](https://example.com/a) closely.');
 assert.equal(cleanedSnip, 'Heading Read the docs closely.');
+await Promise.all([
+  corpusMod.namespace.indexPage({ url: 'https://concurrent-a.example.org/p1', title: 'Concurrent A', fullText: 'A'.repeat(450) }),
+  corpusMod.namespace.indexPage({ url: 'https://concurrent-b.example.org/p2', title: 'Concurrent B', fullText: 'B'.repeat(450) })
+]);
+const idxUrls = (storageData['pages|idx'] && storageData['pages|idx'].list || []).map(x => x.u);
+assert.ok(idxUrls.includes('https://concurrent-a.example.org/p1') && idxUrls.includes('https://concurrent-b.example.org/p2'), 'concurrent indexPage writes preserve all pages');
+
+// 6b. distill, host-vet, topic-control, clf-train, query-guard, & fetch-page hardening checks
+assert.equal(distillMod.namespace.distillFallback('q', null, 500), '');
+assert.equal(distillMod.namespace.distillFallback('q', 'Short.', NaN), '');
+
+assert.equal(Object.keys(await hostVetMod.namespace.vetHostsLocal(['invalid host/path', null])).length, 0);
+
+assert.equal(await topicMod.namespace.evaluateQueryTopic('   '), null);
+const demotedNull = await topicMod.namespace.demoteOffTopicResults([null], 'rust');
+assert.equal(demotedNull.length, 1);
+assert.equal(demotedNull[0], null);
+
+assert.equal((await clfMod.namespace.trainLogreg([], [], ['a'], 3)).length, 0);
+assert.equal(clfMod.namespace.trainAutoencoder([], 3), null);
+const longRows = Array.from({ length: 12 }, (_, i) => ({ x: [i, i + 1], y: i < 6 ? 'clean' : 'anomaly' }));
+assert.ok(clfMod.namespace.trainClassifierLocal(longRows) !== null);
+
+assert.equal(guardMod.namespace.parseQueryParts('rust site:"Example.com/"').siteFilter, 'example.com');
+assert.doesNotThrow(() => guardMod.namespace.assessLinks([null, { url: 'invalid' }], 'test'));
+const tScan0 = Date.now();
+guardMod.namespace.scanPromptInjection('[INST] '.repeat(2000) + 'normal text');
+assert.ok((Date.now() - tScan0) < 300, 'scanPromptInjection stays fast on unpaired [INST] tokens');
+
+assert.equal(fetchMod.namespace.detectBotGate({ headers: { 'CF-Mitigated': 'challenge' } }, ''), 'Cloudflare Turnstile/JS challenge');
+const readableEsc = fetchMod.namespace.formatReadableOutput({
+  title: 'Test',
+  url: 'https://example.org',
+  text: 'Body text',
+  links: [{ title: 'A [B]', url: 'https://example.org/Path_(1)' }]
+});
+assert.ok(readableEsc.includes('[A \\[B\\]](https://example.org/Path_%281%29)'), 'formatReadableOutput escapes link brackets and URL parens');
 
 // 7. Full DuckDuckGo SPA features: rich extras (duck_assist, infobox, related_queries, did_you_mean),
 //    #more-results in-tab pagination for max_results > 10, Full DDG News vertical (iar=news), and tab cleanup on failure

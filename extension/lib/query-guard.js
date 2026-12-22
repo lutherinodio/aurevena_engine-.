@@ -51,7 +51,7 @@ export function isSequentialCodepointWalk(word) {
 }
 
 const STRICT_CV_RE = /^([bcdfghjklmnpqrstvwxz][aeiou]){2,}[bcdfghjklmnpqrstvwxz]?$/;
-const LLM_CONTROL_RE = /<\|(?:im_start|im_end|system|user|assistant|endoftext)\|>|<<\/?SYS>>|\[INST\][\s\S]*\[\/INST\]|^###\s*(?:system|instruction|assistant)\s*:/im;
+const LLM_CONTROL_RE = /<\|(?:im_start|im_end|system|user|assistant|endoftext)\|>|<<\/?SYS>>|\[INST\](?:(?!\[\/?INST\]).){0,2000}\[\/INST\]|^###\s*(?:system|instruction|assistant)\s*:/im;
 const DOMAIN_LEET_SPOOF_RE = /^[a-z]{1,4}[014]+[a-z]{2,}$/;
 // Legitimate vowelless / consonant-dense technical acronyms, protocols, libs, and libc symbols
 // that otherwise trip the single-token phonetic-mash / consonant-noise heuristics.
@@ -122,7 +122,9 @@ export function parseQueryParts(query) {
   let siteFilter = '';
   const withoutOps = q
     .replace(/(?:^|\s)(?:site|filetype|inurl|intitle):(\S+)/gi, (full, val) => {
-      if (/site:/i.test(full)) siteFilter = val.toLowerCase().replace(/^www\./, '');
+      if (/site:/i.test(full)) {
+        siteFilter = val.toLowerCase().replace(/^["']|["']$/g, '').replace(/^www\./, '').replace(/\/+$/, '');
+      }
       return ' ';
     })
     .replace(/(?:^|\s)-\S+/g, ' ')
@@ -615,11 +617,17 @@ function classifyResultSignals(r, weighted, siteFilter, queryLower) {
 }
 
 export function assessLinks(results, query) {
+  if (!Array.isArray(results) || results.length === 0) return results || [];
   const q = normalizeQueryText(query).toLowerCase();
   const { siteFilter, weighted } = buildWeightedQueryTokens(query || '');
   const peers = new Set();
-  for (const r of results) peers.add(registrableDomain(hostOf(r.url)));
   for (const r of results) {
+    if (!r || typeof r.url !== 'string') continue;
+    const reg = registrableDomain(hostOf(r.url));
+    if (reg) peers.add(reg);
+  }
+  for (const r of results) {
+    if (!r || typeof r.url !== 'string') continue;
     r.flags = [];
     const sig = classifyResultSignals(r, weighted, siteFilter, q);
     if (!sig) continue;
@@ -670,16 +678,22 @@ export function assessLinks(results, query) {
 }
 
 export async function verifyRedirects(results, cap) {
+  if (!Array.isArray(results) || results.length === 0) return [];
   const targets = results.slice(0, cap);
   await Promise.all(targets.map(async (r) => {
+    if (!r || typeof r.url !== 'string') return;
     let host = '';
     try { host = assertPublicUrl(r.url).hostname; } catch (e) { return; }
     const origin = registrableDomain(host);
+    const cancelBody = (resp) => {
+      try { if (resp && resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (e) { /* ignore */ }
+    };
     try {
       let currentUrl = r.url;
       const sendReq = async (targetUrl) => {
         const headResp = await fetchWithTimeout(targetUrl, { method: 'HEAD', manualRedirect: true }, 2500);
         if (headResp.status === 405 || headResp.status === 501) {
+          cancelBody(headResp);
           return fetchWithTimeout(targetUrl, { manualRedirect: true }, 2500);
         }
         return headResp;
@@ -689,6 +703,7 @@ export async function verifyRedirects(results, cap) {
       let location = current.headers.get('location') || '';
       let blockedPrivate = false;
       while (location && hops < 3) {
+        cancelBody(current);
         const next = new URL(location, currentUrl).href;
         try {
           assertPublicUrl(next);
@@ -703,6 +718,7 @@ export async function verifyRedirects(results, cap) {
         location = current.headers.get('location') || '';
         hops++;
       }
+      cancelBody(current);
       if (blockedPrivate) return;
       const finalHost = new URL(current.url || currentUrl).hostname;
       const finalReg = registrableDomain(finalHost);
@@ -778,7 +794,7 @@ export function tokenMatchesText(hay, tok) {
   const fTok = foldDiacritics(tok);
   // short Latin tokens need a boundary: plain includes() makes "rust" match
   // "trust" and "rate" match "generate", inflating coverage in gates/ranking
-  if (/^[a-z0-9]{1,2}$/.test(fTok) || (fTok.length < 5 && /^[a-z0-9]+$/.test(fTok))) {
+  if (/^[a-z0-9]{1,4}$/.test(fTok)) {
     const escaped = fTok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp('(?:^|[^a-z0-9])' + escaped + '(?:[^a-z0-9]|$)').test(fHay);
   }
@@ -875,13 +891,14 @@ export function filterByQuery(text, query) {
   // Bound the extracted context: when a document matches everywhere, keep the
   // highest-density sections (by distinct token hits) in document order.
   if (picked.length > 18) {
-    const keep = new Set(picked
-      .slice()
-      .sort((a, b) => (blockHits(b) - blockHits(a)) || (picked.indexOf(a) - picked.indexOf(b)))
-      .slice(0, 14));
+    const keepIdx = new Set(picked
+      .map((b, pos) => ({ hits: blockHits(b), idx: pos }))
+      .sort((a, b) => (b.hits - a.hits) || (a.idx - b.idx))
+      .slice(0, 14)
+      .map(x => x.idx));
     const keptSrc = [];
-    const keptPicked = picked.filter((b, pos) => {
-      if (!keep.has(b)) return false;
+    const keptPicked = picked.filter((_, pos) => {
+      if (!keepIdx.has(pos)) return false;
       keptSrc.push(pickedSrc[pos]);
       return true;
     });
@@ -944,14 +961,15 @@ export function gateByRelevance(query, results) {
   const scored = [];
   for (let idx = 0; idx < results.length; idx++) {
     const r = results[idx];
+    if (!r || typeof r.url !== 'string') continue;
     const host = hostOf(r.publisher_url || r.url).replace(/^www\./, '');
     if (siteFilter && (strictExactSite ? host !== siteFilter : (host !== siteFilter && !host.endsWith('.' + siteFilter)))) continue;
     let matchedW = 0;
     let titleW = 0;
     let hitCount = 0;
     if (totalWeight > 0) {
-      const titleHay = (r.title + ' ' + host).toLowerCase();
-      const fullHay = (titleHay + ' ' + r.url + ' ' + r.snippet).toLowerCase();
+      const titleHay = ((r.title || '') + ' ' + host).toLowerCase();
+      const fullHay = (titleHay + ' ' + r.url + ' ' + (r.snippet || '')).toLowerCase();
       for (const t of weighted) {
         if (tokenMatchesText(titleHay, t.low)) titleW += t.w;
         if (tokenMatchesText(fullHay, t.low)) { matchedW += t.w; hitCount++; }

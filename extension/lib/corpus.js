@@ -40,6 +40,14 @@ function pageBodyKey(url) {
   return PAGES_BODY_PREFIX + shortHash(normalizeUrl(url));
 }
 
+let corpusWriteQueue = Promise.resolve();
+
+function queueCorpusWrite(fn) {
+  const next = corpusWriteQueue.then(fn);
+  corpusWriteQueue = next.catch(() => {});
+  return next;
+}
+
 export function pagePassages(title, fullText) {
   const t = String(title || '').trim();
   const body = String(fullText || '').trim();
@@ -49,7 +57,7 @@ export function pagePassages(title, fullText) {
   const midStart = Math.max(550, Math.floor(body.length * 0.45));
   const tailStart = Math.max(midStart + 500, body.length - 600);
   const passages = [head, (t ? t + '. ' : '') + body.slice(midStart, midStart + 550)];
-  if (tailStart < body.length - 120) {
+  if (tailStart >= midStart + 450 && tailStart < body.length - 120) {
     passages.push((t ? t + '. ' : '') + body.slice(tailStart, tailStart + 550));
   }
   return passages;
@@ -85,50 +93,59 @@ export function formatLocalSnippet(excerpt) {
 }
 
 export async function indexPage(doc) {
-  if (!doc || !doc.url || !doc.fullText || doc.fullText.length < 400) return;
+  if (!doc || !doc.url || typeof doc.fullText !== 'string' || doc.fullText.length < 400) return;
   if (SERP_URL_RE.test(doc.url)) return;
   if (doc.verdict && (doc.verdict.bait_switch || doc.verdict.shell || doc.verdict.dropper)) return;
   const url = normalizeUrl(doc.url);
   if (!/^https?:/i.test(url)) return;
-  const meta = {
-    u: url,
-    title: String(doc.title || url).slice(0, 200),
-    host: hostOf(url),
-    chars: doc.fullText.length,
-    date: Date.now(),
-    excerpt: doc.fullText.slice(0, PAGES_EXCERPT_CHARS)
-  };
-  const obj = await chrome.storage.local.get([PAGES_STORE, PAGES_VEC_STORE]);
-  const idx = obj && obj[PAGES_STORE] && Array.isArray(obj[PAGES_STORE].list) ? obj[PAGES_STORE].list : [];
-  const vecMap = obj && obj[PAGES_VEC_STORE] && typeof obj[PAGES_VEC_STORE] === 'object' ? obj[PAGES_VEC_STORE] : {};
-  const existing = idx.findIndex(e => e.u === url);
-  if (existing >= 0) {
-    meta.date = idx[existing].date || meta.date;
-    idx.splice(existing, 1);
-  }
-  idx.unshift(meta);
-  const dead = [];
-  while (idx.length > PAGES_MAX) {
-    const evicted = idx.pop();
-    dead.push(pageBodyKey(evicted.u));
-    delete vecMap[evicted.u];
-  }
-  const passages = pagePassages(meta.title, doc.fullText);
+  const title = String(doc.title || url).slice(0, 200);
+  let vecs = null;
+  const passages = pagePassages(title, doc.fullText);
   if (passages.length > 0) {
     try {
       const emb = await bridgeRequest('/embed', { texts: passages, kind: 'document' }, 8000);
       if (emb && emb.ok && Array.isArray(emb.vectors) && emb.vectors.length > 0) {
-        vecMap[url] = emb.vectors;
+        vecs = emb.vectors;
       }
     } catch (e) { /* embeddings optional when bridge down */ }
   }
-  const payload = {
-    [PAGES_STORE]: { list: idx },
-    [PAGES_VEC_STORE]: vecMap,
-    [pageBodyKey(url)]: { m: meta, b: doc.fullText.slice(0, 60000) }
-  };
-  await chrome.storage.local.set(payload);
-  if (dead.length > 0) await chrome.storage.local.remove(dead);
+  // Serialize read-modify-write on pages|idx & pages|vecs so concurrent batch
+  // read({ urls: [...] }) calls never overwrite each other's indexed entries.
+  return queueCorpusWrite(async () => {
+    const meta = {
+      u: url,
+      title: title,
+      host: hostOf(url),
+      chars: doc.fullText.length,
+      date: Date.now(),
+      excerpt: doc.fullText.slice(0, PAGES_EXCERPT_CHARS)
+    };
+    const obj = await chrome.storage.local.get([PAGES_STORE, PAGES_VEC_STORE]);
+    const idx = obj && obj[PAGES_STORE] && Array.isArray(obj[PAGES_STORE].list) ? obj[PAGES_STORE].list : [];
+    const vecMap = obj && obj[PAGES_VEC_STORE] && typeof obj[PAGES_VEC_STORE] === 'object' ? obj[PAGES_VEC_STORE] : {};
+    const existing = idx.findIndex(e => e && e.u === url);
+    if (existing >= 0) {
+      meta.date = idx[existing].date || meta.date;
+      idx.splice(existing, 1);
+    }
+    idx.unshift(meta);
+    const dead = [];
+    while (idx.length > PAGES_MAX) {
+      const evicted = idx.pop();
+      if (evicted && evicted.u) {
+        dead.push(pageBodyKey(evicted.u));
+        delete vecMap[evicted.u];
+      }
+    }
+    if (vecs) vecMap[url] = vecs;
+    const payload = {
+      [PAGES_STORE]: { list: idx },
+      [PAGES_VEC_STORE]: vecMap,
+      [pageBodyKey(url)]: { m: meta, b: doc.fullText.slice(0, 60000) }
+    };
+    await chrome.storage.local.set(payload);
+    if (dead.length > 0) await chrome.storage.local.remove(dead);
+  });
 }
 
 async function backfillCorpusVectors(idx, vecMap, expectedDim) {
@@ -144,7 +161,7 @@ async function backfillCorpusVectors(idx, vecMap, expectedDim) {
   try { bodies = await chrome.storage.local.get(bodyKeys); } catch (e) { bodies = {}; }
   const texts = [];
   const owners = [];
-  for (let i = 0; i < missing.length; i++) {
+  for (let i = 0; i < missing.length && texts.length < 24; i++) {
     const m = missing[i];
     const bObj = bodies && bodies[bodyKeys[i]];
     const full = (bObj && typeof bObj.b === 'string') ? bObj.b : (m.excerpt || '');
@@ -157,11 +174,21 @@ async function backfillCorpusVectors(idx, vecMap, expectedDim) {
   if (texts.length === 0) return vecMap;
   const res = await bridgeRequest('/embed', { texts: texts, kind: 'document' }, 8000);
   if (res && res.ok && Array.isArray(res.vectors) && res.vectors.length === texts.length) {
-    for (const m of missing) vecMap[m.u] = [];
+    const updated = Object.create(null);
     for (let i = 0; i < owners.length; i++) {
-      vecMap[owners[i]].push(res.vectors[i]);
+      const u = owners[i];
+      if (!updated[u]) updated[u] = [];
+      updated[u].push(res.vectors[i]);
     }
-    try { await chrome.storage.local.set({ [PAGES_VEC_STORE]: vecMap }); } catch (e) { /* ignore */ }
+    for (const u of Object.keys(updated)) vecMap[u] = updated[u];
+    queueCorpusWrite(async () => {
+      try {
+        const cur = await chrome.storage.local.get(PAGES_VEC_STORE);
+        const curVecs = (cur && cur[PAGES_VEC_STORE] && typeof cur[PAGES_VEC_STORE] === 'object') ? cur[PAGES_VEC_STORE] : {};
+        Object.assign(curVecs, updated);
+        await chrome.storage.local.set({ [PAGES_VEC_STORE]: curVecs });
+      } catch (e) { /* ignore */ }
+    }).catch(() => {});
   }
   return vecMap;
 }
@@ -180,7 +207,8 @@ export async function findLocalPages(query, siteFilter) {
   const siteClean = siteFilter ? String(siteFilter).toLowerCase().replace(/^www\./, '') : '';
   const idx = siteClean
     ? allIdx.filter(m => {
-      const h = String(m.host || '').toLowerCase().replace(/^www\./, '');
+      if (!m || !m.u) return false;
+      const h = String(m.host || hostOf(m.u) || '').toLowerCase().replace(/^www\./, '');
       return h === siteClean || h.endsWith('.' + siteClean);
     })
     : allIdx;

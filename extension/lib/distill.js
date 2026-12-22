@@ -84,6 +84,7 @@ function jaccard(aSet, bSet) {
 }
 
 export function distillFallback(query, text, budgetChars) {
+  if (typeof text !== 'string' || !text.trim()) return '';
   const sentences = splitSentences(text);
   if (sentences.length === 0) return '';
 
@@ -134,9 +135,10 @@ export function distillFallback(query, text, budgetChars) {
   const selected = new Uint8Array(N);
   const maxSim = new Float64Array(N);
   const pickedIdx = [];
+  const pickedNorms = [];
   let pickedLen = 0;
-  let pickedNorm = '';
-  const budget = Math.max(400, Math.floor(Number(budgetChars) || 4000));
+  const parsedBudget = Number(budgetChars);
+  const budget = Math.max(400, Math.floor((Number.isFinite(parsedBudget) && parsedBudget > 0) ? parsedBudget : 4000));
 
   while (pickedLen < budget * 0.9) {
     let bestI = -1;
@@ -145,7 +147,7 @@ export function distillFallback(query, text, budgetChars) {
       if (selected[i]) continue;
       if (pickedLen + sentences[i].length + 1 > budget) continue;
       const core = cores[i];
-      if ((core && pickedNorm.includes(core)) || (pickedIdx.length > 0 && maxSim[i] >= 0.72)) {
+      if ((core && pickedNorms.some(p => p.includes(core))) || (pickedIdx.length > 0 && maxSim[i] >= 0.72)) {
         selected[i] = 1;
         continue;
       }
@@ -161,7 +163,7 @@ export function distillFallback(query, text, budgetChars) {
     selected[bestI] = 1;
     pickedIdx.push(bestI);
     pickedLen += sentences[bestI].length + 1;
-    pickedNorm += sentences[bestI].toLowerCase().replace(/\s+/g, '');
+    pickedNorms.push(sentences[bestI].toLowerCase().replace(/\s+/g, ''));
     for (let i = 0; i < N; i++) {
       if (!selected[i]) {
         const sim = jaccard(sentSets[i], sentSets[bestI]);

@@ -3,6 +3,8 @@
 // background every 24h without bloating chrome.storage.local JSON state.
 const HAGEZI_URL = 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/multi-onlydomains.txt';
 const REFRESH_INTERVAL_MS = 24 * 3600 * 1000;
+const REFRESH_RETRY_DELAY_MS = 5 * 60 * 1000;
+const MAX_BLOCKLIST_BYTES = 25 * 1024 * 1024;
 
 let hostSet = null;
 let loadPromise = null;
@@ -30,11 +32,17 @@ async function loadBundledHostSet() {
   try {
     if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getURL === 'function') {
       const url = chrome.runtime.getURL('data/hagezi-multi.txt');
-      const resp = await fetch(url);
-      if (resp && resp.ok) {
-        const text = await resp.text();
-        const parsed = parseHostList(text);
-        if (parsed.size > 0) hostSet = parsed;
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 10000) : null;
+      try {
+        const resp = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+        if (resp && resp.ok) {
+          const text = await resp.text();
+          const parsed = parseHostList(text);
+          if (parsed.size > 0) hostSet = parsed;
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
   } catch (e) { /* test VMs without extension resource URLs fall back cleanly */ }
@@ -48,20 +56,32 @@ function maybeRefreshInBackground() {
   if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.getURL !== 'function') return;
   lastRefreshMs = now;
   refreshInFlight = (async () => {
+    let updated = false;
     try {
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timer = ctrl ? setTimeout(() => ctrl.abort(), 20000) : null;
       try {
         const resp = await fetch(HAGEZI_URL, ctrl ? { signal: ctrl.signal } : undefined);
         if (resp && resp.ok) {
-          const parsed = parseHostList(await resp.text());
-          if (parsed.size > 10000) hostSet = parsed;
+          const cl = parseInt((resp.headers && typeof resp.headers.get === 'function' && resp.headers.get('content-length')) || '0', 10);
+          if (cl > MAX_BLOCKLIST_BYTES) return;
+          const body = await resp.text();
+          if (body.length > MAX_BLOCKLIST_BYTES) return;
+          const parsed = parseHostList(body);
+          if (parsed.size > 10000) {
+            hostSet = parsed;
+            updated = true;
+          }
         }
       } finally {
         if (timer) clearTimeout(timer);
       }
     } catch (e) { /* keep bundled list on network loss */ }
-    finally { refreshInFlight = null; }
+    finally {
+      // On failed/rejected refresh, allow retry after 5m instead of waiting 24h.
+      if (!updated) lastRefreshMs = Date.now() - REFRESH_INTERVAL_MS + REFRESH_RETRY_DELAY_MS;
+      refreshInFlight = null;
+    }
   })();
 }
 
@@ -83,9 +103,11 @@ export async function vetHostsLocal(hosts) {
     if (typeof h !== 'string' || !h) continue;
     let bare = h.toLowerCase().trim().replace(/\.+$/, '');
     if (bare.startsWith('www.')) bare = bare.slice(4);
-    if (!bare) continue;
+    if (!bare || !/^[a-z0-9._-]+$/.test(bare)) continue;
     let probe = bare;
-    while (probe) {
+    let steps = 0;
+    while (probe && steps < 16) {
+      steps++;
       if (set.has(probe)) {
         malicious[h] = 'hagezi-multi';
         break;

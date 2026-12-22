@@ -259,23 +259,14 @@ export function decodeResponseBody(resp, bytes) {
   }
 }
 
-export async function httpText(url, options) {
-  let resp;
-  try {
-    resp = await fetchWithTimeout(url, options, FETCH_TIMEOUT_MS);
-  } catch (e) {
-    if (e && e.name === 'AbortError') throw new Error('request timed out after ' + (FETCH_TIMEOUT_MS / 1000) + 's: ' + hostOf(url));
-    throw new Error('network error: ' + (e && e.message ? e.message : String(e)));
-  }
-  if (!resp.ok) {
+export async function readCappedResponseBody(resp, url) {
+  // status/declared checked before reading: a hostile host must not be able
+  // to stream an unbounded body into memory
+  const declared = parseInt((resp && resp.headers && typeof resp.headers.get === 'function' && resp.headers.get('content-length')) || '0', 10);
+  if (declared > MAX_HTTP_BODY_BYTES) {
     try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (e) { /* ignore */ }
-    throw new Error('HTTP ' + resp.status + ' from ' + hostOf(url));
+    throw new Error('HTTP body too large (' + declared + ' bytes declared) from ' + hostOf(url));
   }
-  // status checked before reading: a hostile host must not be able to stream
-  // an unbounded body into memory before the failure is noticed
-  const declared = parseInt(resp.headers.get('content-length') || '0', 10);
-  if (declared > MAX_HTTP_BODY_BYTES) throw new Error('HTTP body too large (' + declared + ' bytes declared) from ' + hostOf(url));
-  let body = '';
   if (resp.body && typeof resp.body.getReader === 'function') {
     const reader = resp.body.getReader();
     const chunks = [];
@@ -293,14 +284,34 @@ export async function httpText(url, options) {
     const merged = new Uint8Array(received);
     let offset = 0;
     for (const c of chunks) { merged.set(c, offset); offset += c.byteLength; }
-    body = decodeResponseBody(resp, merged);
-  } else {
-    const rawBuf = new Uint8Array(await resp.arrayBuffer());
-    if (rawBuf.byteLength > MAX_HTTP_BODY_BYTES) {
-      throw new Error('HTTP body too large (> ' + MAX_HTTP_BODY_BYTES + ' bytes buffered) from ' + hostOf(url));
-    }
-    body = decodeResponseBody(resp, rawBuf);
+    return decodeResponseBody(resp, merged);
   }
+  const rawBuf = new Uint8Array(await resp.arrayBuffer());
+  if (rawBuf.byteLength > MAX_HTTP_BODY_BYTES) {
+    throw new Error('HTTP body too large (> ' + MAX_HTTP_BODY_BYTES + ' bytes buffered) from ' + hostOf(url));
+  }
+  return decodeResponseBody(resp, rawBuf);
+}
+
+export async function httpText(url, options) {
+  const timeoutMs = (options && options.timeoutMs) || FETCH_TIMEOUT_MS;
+  let opts = options;
+  if (options && 'timeoutMs' in options) {
+    opts = Object.assign({}, options);
+    delete opts.timeoutMs;
+  }
+  let resp;
+  try {
+    resp = await fetchWithTimeout(url, opts, timeoutMs);
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error('request timed out after ' + (timeoutMs / 1000) + 's: ' + hostOf(url));
+    throw new Error('network error: ' + (e && e.message ? e.message : String(e)));
+  }
+  if (!resp.ok) {
+    try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (e) { /* ignore */ }
+    throw new Error('HTTP ' + resp.status + ' from ' + hostOf(url));
+  }
+  const body = await readCappedResponseBody(resp, url);
   return { body: body, contentType: resp.headers.get('content-type') || '', resp: resp };
 }
 
