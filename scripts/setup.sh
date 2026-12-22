@@ -4,14 +4,17 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_SLUG="${1:-lutherinodio/search-engine}"
 MODEL_DIR="$ROOT/bridge/models/minilm"
+CE_MODEL_DIR="$ROOT/bridge/models/ce"
 DATA_DIR="$ROOT/extension/data"
 
-mkdir -p "$MODEL_DIR" "$DATA_DIR" "$HOME/.search-engine"
+mkdir -p "$MODEL_DIR" "$CE_MODEL_DIR" "$DATA_DIR" "$HOME/.search-engine"
 chmod 700 "$HOME/.search-engine"
 
 MINILM_REV="751bff37182d3f1213fa05d7196b954e230abad9"
 MINILM_ONNX_SHA256="afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1"
 MINILM_VOCAB_SHA256="07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+CE_REV="b76bb5e1fefd66aa36cd108622d768e86c015ff1"
+CE_ONNX_SHA256="026c2ec3257cd351696e45bbd6040bb83cf818ba89059b4344bd6350138b62ce"
 
 verify_sha256() {
   local path="$1"
@@ -48,9 +51,10 @@ download_if_missing() {
   mv "$tmp" "$dest"
 }
 
-echo "[1/4] Ensuring pinned MiniLM-L6 INT8 ONNX + vocab.txt (~23 MB)..."
+echo "[1/4] Ensuring pinned MiniLM-L6 + TinyBERT-L-2 INT8 ONNX + vocab.txt (~27 MB)..."
 download_if_missing "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/${MINILM_REV}/onnx/model_quantized.onnx" "$MODEL_DIR/model_quantized.onnx" "$MINILM_ONNX_SHA256"
 download_if_missing "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/${MINILM_REV}/vocab.txt" "$MODEL_DIR/vocab.txt" "$MINILM_VOCAB_SHA256"
+download_if_missing "https://huggingface.co/Xenova/ms-marco-TinyBERT-L-2-v2/resolve/${CE_REV}/onnx/model_quantized.onnx" "$CE_MODEL_DIR/model_quantized.onnx" "$CE_ONNX_SHA256"
 
 echo "[2/4] Ensuring HaGeZi Multi domain blocklist (~3.9 MB)..."
 download_if_missing "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/multi-onlydomains.txt" "$DATA_DIR/hagezi-multi.txt"

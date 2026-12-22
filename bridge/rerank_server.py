@@ -12,6 +12,7 @@ import onnxruntime as ort
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.environ.get("RERANK_MODEL", os.path.join(BASE_DIR, "models", "minilm", "model_quantized.onnx"))
+CE_MODEL_PATH = os.environ.get("RERANK_CE_MODEL", os.path.join(BASE_DIR, "models", "ce", "model_quantized.onnx"))
 TOKENIZER_PATH = os.environ.get("RERANK_TOKENIZER", os.path.join(BASE_DIR, "models", "minilm", "vocab.txt"))
 MAX_TOKENS = 128
 EMBED_DIM = 384
@@ -45,8 +46,17 @@ def load_vocab():
 
 
 VOCAB = load_vocab()
-SESSION = ort.InferenceSession(MODEL_PATH, providers=["CPUExecutionProvider"])
+_ORT_OPTS = ort.SessionOptions()
+_ORT_OPTS.intra_op_num_threads = int(os.environ.get("ORT_INTRA_THREADS", "2"))
+_ORT_OPTS.inter_op_num_threads = 1
+SESSION = ort.InferenceSession(MODEL_PATH, sess_options=_ORT_OPTS, providers=["CPUExecutionProvider"])
 INPUT_NAMES = {i.name for i in SESSION.get_inputs()}
+CE_SESSION = (
+    ort.InferenceSession(CE_MODEL_PATH, sess_options=_ORT_OPTS, providers=["CPUExecutionProvider"])
+    if os.path.exists(CE_MODEL_PATH)
+    else None
+)
+CE_INPUT_NAMES = {i.name for i in CE_SESSION.get_inputs()} if CE_SESSION is not None else set()
 
 CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
 
@@ -108,6 +118,36 @@ def wordpiece(tokens, vocab):
         pieces.extend(sub if ok else ["[UNK]"])
     pieces.append("[SEP]")
     return [vocab.get(p, unk_id) for p in pieces[: MAX_TOKENS]]
+
+
+def wordpiece_pair(q_tokens, d_tokens, vocab, max_len=MAX_TOKENS):
+    q_ids = wordpiece(q_tokens[:40], vocab)
+    d_budget = max(8, max_len - len(q_ids))
+    d_ids = wordpiece(d_tokens[:d_budget], vocab)[1:]
+    ids = (q_ids + d_ids)[:max_len]
+    tids = ([0] * len(q_ids) + [1] * len(d_ids))[:max_len]
+    return ids, tids
+
+
+def cross_encode_scores(query, candidates):
+    if CE_SESSION is None or not candidates:
+        return None
+    q_toks = basic_tokenize(str(query or ""))
+    pairs = [wordpiece_pair(q_toks, basic_tokenize(c), VOCAB) for c in candidates]
+    max_len = max(len(ids) for ids, _ in pairs)
+    ids = np.zeros((len(pairs), max_len), dtype=np.int64)
+    mask = np.zeros((len(pairs), max_len), dtype=np.int64)
+    type_ids = np.zeros((len(pairs), max_len), dtype=np.int64)
+    for i, (p_ids, p_tids) in enumerate(pairs):
+        ids[i, : len(p_ids)] = p_ids
+        mask[i, : len(p_ids)] = 1
+        type_ids[i, : len(p_tids)] = p_tids
+    feed = {"input_ids": ids, "attention_mask": mask}
+    if "token_type_ids" in CE_INPUT_NAMES:
+        feed["token_type_ids"] = type_ids
+    logits = CE_SESSION.run(None, feed)[0].reshape(-1).astype(np.float64)
+    logits = np.clip(logits, -30.0, 30.0)
+    return (1.0 / (1.0 + np.exp(-logits))).tolist()
 
 
 def embed(texts, is_query=False):
@@ -296,33 +336,37 @@ def rerank_candidates(query, candidates, docs=None):
     q_vec = embed([str(query or "")], is_query=True)[0]
     c_vecs = embed(cands, is_query=False)
     if not HAS_GEOMETRIC or len(cands) < 4:
-        return [round(float(x), 4) for x in (c_vecs @ q_vec)]
-
-    doc_objs = []
-    for i, text in enumerate(cands):
-        meta = docs[i] if isinstance(docs, list) and i < len(docs) and isinstance(docs[i], dict) else {}
-        host = str(meta.get("host") or "")
-        url = str(meta.get("url") or "")
-        src_engine = str(meta.get("source_engine") or "")
-        doc_objs.append({
-            "id": str(i),
-            "url": url,
-            "host": host,
-            "text": text,
-            "authority": _doc_authority(host, src_engine),
-        })
-    noise_protos, noise_basis, domain_protos, ng_model = _geo_prototypes()
-    out = rerank_candidates_geometric(
-        query=str(query or ""),
-        q_vec=q_vec,
-        docs=doc_objs,
-        doc_vecs=c_vecs,
-        noise_protos=noise_protos,
-        noise_basis=noise_basis,
-        domain_protos=domain_protos,
-        ngram_model=ng_model,
-    )
-    return [round(float(s), 4) for s in out["scores"]]
+        base_scores = [float(x) for x in (c_vecs @ q_vec)]
+    else:
+        doc_objs = []
+        for i, text in enumerate(cands):
+            meta = docs[i] if isinstance(docs, list) and i < len(docs) and isinstance(docs[i], dict) else {}
+            host = str(meta.get("host") or "")
+            url = str(meta.get("url") or "")
+            src_engine = str(meta.get("source_engine") or "")
+            doc_objs.append({
+                "id": str(i),
+                "url": url,
+                "host": host,
+                "text": text,
+                "authority": _doc_authority(host, src_engine),
+            })
+        noise_protos, noise_basis, domain_protos, ng_model = _geo_prototypes()
+        out = rerank_candidates_geometric(
+            query=str(query or ""),
+            q_vec=q_vec,
+            docs=doc_objs,
+            doc_vecs=c_vecs,
+            noise_protos=noise_protos,
+            noise_basis=noise_basis,
+            domain_protos=domain_protos,
+            ngram_model=ng_model,
+        )
+        base_scores = [float(s) for s in out["scores"]]
+    ce_probs = cross_encode_scores(query, cands)
+    if ce_probs and len(ce_probs) == len(base_scores):
+        return [round(0.65 * b + 0.35 * float(c), 4) for b, c in zip(base_scores, ce_probs)]
+    return [round(b, 4) for b in base_scores]
 
 
 _CLEAN_PROTOS = [

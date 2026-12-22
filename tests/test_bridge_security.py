@@ -253,6 +253,15 @@ class BridgeSecurityTests(unittest.TestCase):
             )
             self.assertEqual(res["candidate_flags"], [None])
 
+            # Cross-encoder blending when CE_SESSION is available
+            fake_ce = mock.MagicMock()
+            fake_ce.run.return_value = [np.array([[2.0], [-2.0]], dtype=np.float32)]
+            with mock.patch.object(mod, "CE_SESSION", fake_ce), \
+                 mock.patch.object(mod, "CE_INPUT_NAMES", {"input_ids", "attention_mask", "token_type_ids"}):
+                blended = mod.rerank_candidates("test query", ["good match", "bad match"])
+                self.assertEqual(len(blended), 2)
+                self.assertGreater(blended[0], blended[1])
+
     def test_handler_authed_handles_non_ascii_header(self):
         fake_handler = mock.MagicMock(spec=BRIDGE.Handler)
         fake_handler.headers = {"Authorization": "Bearer \u00e9clair"}
