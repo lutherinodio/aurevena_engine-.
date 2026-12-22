@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aurevena Search — Setup, Bridge &amp; License Guide</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="hero-top">
+        <div class="brand">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true">
+            <rect width="64" height="64" rx="15" fill="#0f172a"/>
+            <rect x="2.5" y="2.5" width="59" height="59" rx="13" fill="none" stroke="#334155" stroke-width="1"/>
+            <circle cx="30" cy="29" r="14" fill="none" stroke="#22d3ee" stroke-width="4.5"/>
+            <line x1="40.5" y1="39.5" x2="51.5" y2="50.5" stroke="#22d3ee" stroke-width="6.5" stroke-linecap="round"/>
+            <polygon points="30,11 19.5,43 24.5,43 30,25.5 35.5,43 40.5,43" fill="#fbbf24"/>
+            <circle cx="30" cy="29" r="2.8" fill="#fde047"/>
+          </svg>
+          <div>
+            <h1>Aurevena Search</h1>
+            <p>Visual architecture, local bridge setup, runtime config, and license permissions guide (<code>v1.30.0</code>)</p>
+          </div>
+        </div>
+        <div class="badges">
+          <span class="badge badge--allow">Code: Apache-2.0</span>
+          <span class="badge badge--accent">Loopback 127.0.0.1:8771</span>
+          <span class="badge badge--gold">MiniLM-L6 INT8 (~23 MB)</span>
+        </div>
+      </div>
+
+      <nav class="topnav" aria-label="Page sections">
+        <a href="#architecture">Architecture</a>
+        <a href="#setup">Setup &amp; Bridge</a>
+        <a href="#files">Files &amp; Env</a>
+        <a href="#licenses">Licenses Explorer</a>
+      </nav>
+    </header>
+
+    <!-- Section 1: Architecture -->
+    <section id="architecture" class="section">
+      <div class="section-head">
+        <h2>Two-Layer Architecture</h2>
+        <span>Core extension runs standalone; <code>se-bridge</code> adds local neural, binary &amp; fallback capabilities</span>
+      </div>
+
+      <div class="arch-flow">
+        <article class="card">
+          <h3><span>Extension (<code>extension/</code>)</span> <span class="badge badge--allow">Apache-2.0</span></h3>
+          <p>Runs inside AntiGem WebView without external API keys. Leaves <code>engines</code> unset for general search.</p>
+          <ul>
+            <li><strong><code>scout</code></strong>: <code>ddg</code>, <code>bing-rss</code>, <code>wikipedia</code>, <code>europepmc</code>, <code>hacker-news</code>, <code>stackexchange</code>, <code>google-news</code>; explicit <code>brave</code>, <code>google</code> (AI Overview + citations + PAA), <code>reddit</code>, <code>quora</code>; <code>wiki-api</code> &amp; Wikidot <code>site_map</code>.</li>
+            <li><strong><code>read</code></strong>: HTML/Markdown extraction, MediaWiki API (<code>fandom.com</code>, <code>wiki.gg</code>, <code>miraheze.org</code>), GitHub <code>/blob/</code>, EuropePMC, RSS/Atom, sitemaps, <code>save: true</code>.</li>
+            <li><strong><code>pulse</code> &amp; <code>dispatch</code></strong>: X/Twitter status + fallback mentions; automated re-test &amp; issue triage.</li>
+          </ul>
+        </article>
+
+        <div class="arch-arrow" aria-hidden="true">
+          <span>&#8644;</span>
+          Bearer Token<br><code>127.0.0.1</code>
+        </div>
+
+        <article class="card">
+          <h3><span>Local Bridge (<code>bridge/se-bridge</code>)</span> <span class="badge badge--accent">Optional Python 3</span></h3>
+          <p>Loopback daemon secured via <code>24</code>-byte hex bearer token (<code>hmac.compare_digest</code>) and SSRF guards.</p>
+          <ul>
+            <li><strong>Neural</strong>: <code>/rerank</code>, <code>/embed</code>, <code>/distill</code>, <code>/guard/query</code>, <code>/guard/fit</code>, <code>/topic/score</code> via quantized <code>MiniLM-L6</code>.</li>
+            <li><strong>Binary &amp; HTTP</strong>: <code>pypdf</code> PDF extraction (<code>50 MB</code> cap), <code>yt-dlp</code> transcripts, Python <code>/fetch</code> &amp; <code>/extract/html</code> fallbacks.</li>
+            <li><strong>Issues</strong>: rate-limited (<code>&le; 5/hr</code>) <code>gh issue create</code> submission, falling back to pre-filled GitHub Issue URLs offline.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <!-- Section 2: Interactive Setup & Lifecycle -->
+    <section id="setup" class="section">
+      <div class="section-head">
+        <h2>Interactive Setup &amp; Bridge Lifecycle</h2>
+        <span>Choose your host platform below — both scripts are idempotent and safe to re-run</span>
+      </div>
+
+      <div class="tabs">
+        <input type="radio" id="os-termux" name="os-tab" checked>
+        <input type="radio" id="os-linux" name="os-tab">
+        <div class="tab-labels" role="tablist">
+          <label for="os-termux">Android / Termux</label>
+          <label for="os-linux">Linux / macOS</label>
+        </div>
+
+        <div class="tab-panels">
+          <div class="tab-panel panel-termux">
+            <p>Install native Termux Python packages first (<code>setup.sh</code> checks imports and prints missing commands rather than auto-installing):</p>
+            <pre><code>pkg install python-numpy python-onnxruntime pypdf yt-dlp
+chmod +x scripts/setup.sh scripts/start-bridge.sh
+./scripts/setup.sh
+./scripts/start-bridge.sh</code></pre>
+          </div>
+
+          <div class="tab-panel panel-linux">
+            <p>Install Python dependencies from <code>bridge/requirements.txt</code> (<code>numpy&gt;=1.26.0</code>, <code>onnxruntime&gt;=1.17.0</code>, <code>pypdf&gt;=4.0.0</code>, <code>yt-dlp&gt;=2024.1.0</code>):</p>
+            <pre><code>pip install -r bridge/requirements.txt
+chmod +x scripts/setup.sh scripts/start-bridge.sh
+./scripts/setup.sh [owner/repo]     # optional repo slug, defaults to lutherinodio/search-engine
+SE_BRIDGE_PORT=8771 ./scripts/start-bridge.sh</code></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-4" style="margin-top: 1rem;">
+        <div class="card">
+          <h3><span>1. Models</span> <span class="step-num">1</span></h3>
+          <p><code>setup.sh</code> fetches <code>model_quantized.onnx</code> (<code>22 MB</code>) &amp; <code>vocab.txt</code> (<code>227 KB</code>) into <code>bridge/models/minilm/</code>; skips existing files.</p>
+        </div>
+        <div class="card">
+          <h3><span>2. Blocklist</span> <span class="step-num">2</span></h3>
+          <p>Downloads HaGeZi Multi (<code>~3.9 MB</code>) into <code>extension/data/hagezi-multi.txt</code> for offline host vetting.</p>
+        </div>
+        <div class="card">
+          <h3><span>3. Config</span> <span class="step-num">3</span></h3>
+          <p>Creates <code>~/.search-engine/</code> (<code>0700</code>), <code>bridge.json</code> (<code>24</code>-byte hex token, <code>0600</code>), and <code>policy.json</code> (<code>mode: "off"</code>, <code>0600</code>).</p>
+        </div>
+        <div class="card">
+          <h3><span>4. Daemon</span> <span class="step-num">4</span></h3>
+          <p><code>start-bridge.sh</code> stops stale PIDs, writes <code>bridge.pid</code> &amp; <code>bridge.log</code> (truncated via <code>&gt;</code>), and polls <code>/health</code> <code>25&times;0.2s</code>.</p>
+        </div>
+      </div>
+
+      <details>
+        <summary>Health check, Stop &amp; Cleanup commands</summary>
+        <pre><code># Verify running bridge &amp; advertised capabilities
+PORT="${SE_BRIDGE_PORT:-8771}"
+TOKEN=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.search-engine/bridge.json")))["token"])')
+curl -fsS -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/health"
+
+# Stop running single-instance bridge
+kill "$(cat ~/.search-engine/bridge.pid)"
+
+# Remove host config, models, and downloaded blocklist
+rm -rf ~/.search-engine bridge/models extension/data/hagezi-multi.txt</code></pre>
+        <p class="note"><strong>Plugin Repository installs:</strong> AntiGem Repository installs download <code>extension/</code> only, so copy <code>extension/data/hagezi-multi.txt</code> into <code>~/extensions/&lt;installed-folder&gt;/data/</code> after running <code>./scripts/setup.sh</code>.</p>
+      </details>
+    </section>
+
+    <!-- Section 3: Runtime Files & Environment -->
+    <section id="files" class="section">
+      <div class="section-head">
+        <h2>Host Files, Permissions &amp; Environment</h2>
+        <span>Everything under <code>~/.search-engine/</code> is host-owner controlled and read-only to extension agents</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Item / Variable</th>
+              <th>Default / Mode</th>
+              <th>Purpose &amp; Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>SE_BRIDGE_PORT</code></td>
+              <td><code>8771</code></td>
+              <td>Loopback TCP port read by <code>start-bridge.sh</code> and <code>bridge/se-bridge</code>; export before <code>--init</code> so <code>bridge.json</code> records the matching URL.</td>
+            </tr>
+            <tr>
+              <td><code>~/.search-engine/bridge.json</code></td>
+              <td><code>0600</code> (in <code>0700</code> dir)</td>
+              <td>Stores <code>url</code>, random <code>24</code>-byte hex bearer <code>token</code>, <code>issue_repo</code>, and <code>issue_submit</code>. Auto-created if missing.</td>
+            </tr>
+            <tr>
+              <td><code>~/.search-engine/policy.json</code></td>
+              <td><code>0600</code></td>
+              <td>Owner topic control policy, initialized with <code>mode: "off"</code>; updated via <code>--topic-set</code> / <code>--topic-fit</code> / <code>--topic-clear</code>.</td>
+            </tr>
+            <tr>
+              <td><code>~/.search-engine/distrust.json</code></td>
+              <td>Host-only</td>
+              <td>Owner domain trust overrides managed via <code>--trust-set</code> and <code>--trust-restore</code>.</td>
+            </tr>
+            <tr>
+              <td><code>~/.search-engine/bridge.pid</code></td>
+              <td>Single instance</td>
+              <td>Tracks active background bridge PID; running <code>start-bridge.sh</code> exits <code>0</code> if already healthy or replaces a stale PID.</td>
+            </tr>
+            <tr>
+              <td><code>~/.search-engine/bridge.log</code></td>
+              <td>Truncated per launch</td>
+              <td>Captures stdout/stderr from <code>nohup python3 bridge/se-bridge &gt; bridge.log 2&gt;&amp;1</code>; inspect on failed startup.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section 4: License & Third-Party Permissions Explorer -->
+    <section id="licenses" class="section">
+      <div class="section-head">
+        <h2>Visual License &amp; Permissions Guide</h2>
+        <span>Plain-language breakdown of <a href="../LICENSE">LICENSE</a> and <a href="../THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES.md</a> (informational summary, not legal advice)</span>
+      </div>
+
+      <div class="tabs">
+        <input type="radio" id="lic-core" name="lic-tab" checked>
+        <input type="radio" id="lic-minilm" name="lic-tab">
+        <input type="radio" id="lic-hagezi" name="lic-tab">
+        <input type="radio" id="lic-runtime" name="lic-tab">
+
+        <div class="tab-labels" role="tablist">
+          <label for="lic-core">Core Extension &amp; Bridge (Apache-2.0)</label>
+          <label for="lic-minilm">MiniLM-L6 Weights (Apache-2.0)</label>
+          <label for="lic-hagezi">HaGeZi Blocklist (GPL-3.0 Data)</label>
+          <label for="lic-runtime">Python Libs &amp; Wiki Data (MIT/BSD/CC BY-SA)</label>
+        </div>
+
+        <div class="tab-panels">
+          <div class="tab-panel panel-core">
+            <p><strong>Aurevena Search Source Code</strong> — <code>Copyright 2026 lutherinodio (Aurevena Search)</code>, licensed under <a href="../LICENSE">Apache License 2.0</a>.</p>
+            <div class="perm-grid">
+              <div class="perm-box perm-box--allow">
+                <h4>Permissions</h4>
+                <ul>
+                  <li>Commercial and private use</li>
+                  <li>Modification and derivative works</li>
+                  <li>Redistribution (source or binary)</li>
+                  <li>Express patent grant (Section 3)</li>
+                </ul>
+              </div>
+              <div class="perm-box perm-box--cond">
+                <h4>Conditions (Section 4)</h4>
+                <ul>
+                  <li>Include a copy of <code>LICENSE</code></li>
+                  <li>State prominent notices on modified files</li>
+                  <li>Preserve copyright, patent &amp; attribution notices</li>
+                  <li>Include <code>NOTICE</code> / attribution if distributed</li>
+                </ul>
+              </div>
+              <div class="perm-box perm-box--limit">
+                <h4>Limitations</h4>
+                <ul>
+                  <li>No trademark license granted (Section 6)</li>
+                  <li>Provided "AS IS" with no warranty (Section 7)</li>
+                  <li>No contributor liability (Section 8)</li>
+                  <li>Patent grant ends if you sue for infringement</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-panel panel-minilm">
+            <p><strong>sentence-transformers/all-MiniLM-L6-v2</strong> (<code>model_quantized.onnx</code> + <code>vocab.txt</code>) — <span class="badge badge--allow">Apache License 2.0</span></p>
+            <div class="perm-grid">
+              <div class="perm-box perm-box--allow">
+                <h4>How It Ships</h4>
+                <ul>
+                  <li><strong>Not</strong> checked into git or plugin ZIPs</li>
+                  <li>Downloaded at setup by <code>scripts/setup.sh</code></li>
+                  <li>Source: Hugging Face <code>Xenova/all-MiniLM-L6-v2</code></li>
+                </ul>
+              </div>
+              <div class="perm-box perm-box--cond">
+                <h4>If Redistributing Weights</h4>
+                <ul>
+                  <li>Carry Apache-2.0 license text &amp; upstream credit</li>
+                  <li>Note modifications if re-quantized/fine-tuned</li>
+                </ul>
+              </div>
+              <div class="perm-box perm-box--limit">
+                <h4>Boundaries</h4>
+                <ul>
+                  <li>No upstream warranty or trademark use</li>
+                  <li>Optional: extension runs standalone without it</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-panel panel-hagezi">
+            <p><strong>HaGeZi Multi Domain Blocklist</strong> (<code>extension/data/hagezi-multi.txt</code>) — <span class="badge badge--gold">GPL-3.0 Data File</span></p>
+            <div class="perm-grid">
+              <div class="perm-box perm-box--allow">
+                <h4>How It Is Used</h4>
+                <ul>
+                  <li>Fetched separately during <code>setup.sh</code></li>
+                  <li>Read locally as optional runtime host-vetting data</li>
+                  <li>Not compiled into Apache-2.0 JS source</li>
+                </ul>
+              </div>
+              <div class="perm-box perm-box--cond">
+                <h4>If Bundling the Data File</h4>
+                <ul>
+                  <li>Retain HaGeZi attribution (<code>hagezi/dns-blocklists</code>)</li>
+                  <li>Provide GPL-3.0 license terms for the blocklist file</li>
+                </ul>
+              </div>
+              <div class="perm-box perm-box--limit">
+                <h4>Repo Guarantee</h4>
+                <ul>
+                  <li>Git repository does not redistribute the list directly</li>
+                  <li>Plugin repo installs stay pure Apache-2.0 code</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-panel panel-runtime">
+            <p><strong>Python Dependencies &amp; Fetched Corpus Content</strong> — upstream open licenses + content attribution rules.</p>
+            <div class="table-wrap" style="margin-top: 0.75rem;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Component</th>
+                    <th>Version Pin / Source</th>
+                    <th>License / Obligation</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>numpy</code></td>
+                    <td><code>&gt;=1.26.0</code></td>
+                    <td><code>BSD-3-Clause</code> (installed separately via pip/pkg)</td>
+                  </tr>
+                  <tr>
+                    <td><code>onnxruntime</code></td>
+                    <td><code>&gt;=1.17.0</code></td>
+                    <td><code>MIT</code> (installed separately via pip/pkg)</td>
+                  </tr>
+                  <tr>
+                    <td><code>pypdf</code></td>
+                    <td><code>&gt;=4.0.0</code></td>
+                    <td><code>BSD-3-Clause</code> (installed separately via pip/pkg)</td>
+                  </tr>
+                  <tr>
+                    <td><code>yt-dlp</code></td>
+                    <td><code>&gt;=2024.1.0</code></td>
+                    <td><code>Unlicense</code> (installed separately via pip/pkg)</td>
+                  </tr>
+                  <tr>
+                    <td>Downloaded MediaWiki / Wikipedia pages</td>
+                    <td><code>read</code> / corpus</td>
+                    <td>Retain upstream <code>CC BY-SA 3.0</code> / <code>4.0</code> attribution if training embeddings or rerankers</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>Aurevena Search &middot; Source: <a href="../README.md">README.md</a> &middot; <a href="../SETUP.md">SETUP.md</a> &middot; <a href="../THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES.md</a></span>
+      <span>Full legal text controls: see <a href="../LICENSE">LICENSE</a></span>
+    </footer>
+  </div>
+</body>
+</html>

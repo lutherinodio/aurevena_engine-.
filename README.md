@@ -2,6 +2,8 @@
 
 Keyless web/news search, clean Markdown/PDF/YouTube reading, domain safety checks, and `MiniLM-L6` INT8 semantic rerank, distillation, query-guard & topic-control MCP plugin + local Python bridge (`v1.30.0`).
 
+> **Visual Setup & License Explorer**: Open [`docs/index.html`](docs/index.html) in a browser for an interactive CSS GUI covering architecture, OS-specific bridge setup, config/env reference, and Apache-2.0 / GPL-3.0 / third-party license boundaries.
+
 ## Local Bridge (`se-bridge`, `127.0.0.1:8771`)
 Requires `python3`. Activate the loopback bridge per host via `./scripts/start-bridge.sh [owner/repo]` (idempotent; supports `SE_BRIDGE_PORT`, logs to `~/.search-engine/bridge.log`, manages `~/.search-engine/bridge.pid`, and auto-initializes `~/.search-engine/bridge.json` on missing config) to unlock `/health` capabilities (`html_extract`, `tls_fetch`, `pdf`, `youtube_transcript`, `rerank`, `embed`, `query_guard`, `topic_control`, `issue_report`):
 - **`MiniLM-L6` INT8 ONNX (`~23 MB` on disk, `~88 MB` RSS via `onnxruntime` + `numpy`)**: semantic search reranking (`/rerank`), embeddings (`/embed`), query-focused extractive distillation (`distill: true` via `/distill`), semantic query guard/classifier (`/guard/query`, `/guard/fit`), and SetFit topic control (`/topic/score`)

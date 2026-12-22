@@ -1,6 +1,6 @@
 # Aurevena Search — Manual Setup & Security Guide
 
-Follow these steps when setting up **Aurevena Search** on a host. Never grant external agents write access to `~/.search-engine/` or GitHub credentials.
+Follow these steps when setting up **Aurevena Search** on a host (or open [`docs/index.html`](docs/index.html) for the visual setup, lifecycle, and license permissions GUI). Never grant external agents write access to `~/.search-engine/` or GitHub credentials.
 
 ## 1. Install Python Dependencies
 
