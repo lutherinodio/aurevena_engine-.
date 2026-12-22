@@ -236,6 +236,67 @@ class BridgeSecurityTests(unittest.TestCase):
             self.assertTrue(bad["blocked"])
             self.assertEqual(bad["top_topic"], "gambling")
 
+            # H1: 80 KB spaceless token must collapse to [UNK] in O(1) instead of O(L^2)
+            vocab = {"[PAD]": 0, "[UNK]": 1, "[CLS]": 2, "[SEP]": 3, "hello": 4}
+            huge = "a" * 80000
+            ids = mod.wordpiece(["hello", huge], vocab)
+            self.assertEqual(ids, [2, 4, 1, 3])
+
+            # M6: candidate allow-list scoring must honor trained head probability
+            models = {"custom": {"head": {"w": [0.0, 0.0, 0.0, 10.0], "b": 0.0}}}
+            res = mod.topic_score(
+                "custom topic query",
+                allow=["custom"],
+                block=[],
+                models=models,
+                candidates=["candidate text"],
+            )
+            self.assertEqual(res["candidate_flags"], [None])
+
+    def test_handler_authed_handles_non_ascii_header(self):
+        fake_handler = mock.MagicMock(spec=BRIDGE.Handler)
+        fake_handler.headers = {"Authorization": "Bearer \u00e9clair"}
+        with mock.patch.object(BRIDGE, "TOKEN", "secret-token"):
+            self.assertFalse(BRIDGE.Handler._authed(fake_handler))
+
+    def test_rerank_task_shuts_down_stuck_worker_on_timeout(self):
+        fake_proc = mock.MagicMock()
+        fake_proc.stdin = mock.MagicMock()
+        fake_proc.stdout.fileno.return_value = 99
+        now = [1000.0]
+
+        def fake_time():
+            now[0] += 30.0
+            return now[0]
+
+        with mock.patch.object(BRIDGE, "_rerank_proc", fake_proc), \
+             mock.patch.object(BRIDGE, "ensure_rerank", return_value=True), \
+             mock.patch.object(BRIDGE.select, "select", return_value=([], [], [])), \
+             mock.patch.object(BRIDGE.time, "time", side_effect=fake_time), \
+             mock.patch.object(BRIDGE, "_shutdown_rerank") as mock_shutdown:
+            out = BRIDGE.rerank_task({"query": "test", "candidates": ["a"]})
+            self.assertIsNone(out)
+            mock_shutdown.assert_called_once()
+
+    def test_fetch_pdf_text_caps_pages(self):
+        class FakePage:
+            def __init__(self, i):
+                self.i = i
+
+            def extract_text(self):
+                return f"page {self.i}"
+
+        class FakeReader:
+            is_encrypted = False
+            metadata = None
+            pages = [FakePage(i) for i in range(150)]
+
+        with mock.patch.object(BRIDGE, "ssrf_safe_fetch", return_value=("https://example.org/doc.pdf", 200, {}, b"%PDF")), \
+             mock.patch.object(BRIDGE, "PdfReader", return_value=FakeReader()):
+            out = BRIDGE.fetch_pdf_text("https://example.org/doc.pdf")
+            self.assertEqual(out["pages"], 150)
+            self.assertEqual(out["pages_extracted"], 100)
+
 
 if __name__ == "__main__":
     unittest.main()

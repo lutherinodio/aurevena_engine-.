@@ -68,8 +68,15 @@ export function pagePassages(title, fullText) {
 function cosineDot(a, b) {
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return 0;
   let s = 0;
-  for (let i = 0; i < a.length; i++) s += a[i] * b[i];
-  return s;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    s += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  const denom = Math.sqrt(na) * Math.sqrt(nb);
+  return denom > 1e-12 ? s / denom : 0;
 }
 
 export function canonicalLocalKey(rawUrl) {
@@ -209,11 +216,17 @@ export async function clearLocalCorpus() {
   return queueCorpusWrite(async () => {
     const obj = await chrome.storage.local.get(PAGES_STORE);
     const idx = obj && obj[PAGES_STORE] && Array.isArray(obj[PAGES_STORE].list) ? obj[PAGES_STORE].list : [];
-    const keys = [PAGES_STORE, PAGES_VEC_STORE];
+    const keySet = new Set([PAGES_STORE, PAGES_VEC_STORE]);
     for (const m of idx) {
-      if (m && m.u) keys.push(pageBodyKey(m.u));
+      if (m && m.u) keySet.add(pageBodyKey(m.u));
     }
-    await chrome.storage.local.remove(keys);
+    const all = await chrome.storage.local.get(null);
+    if (all && typeof all === 'object') {
+      for (const k of Object.keys(all)) {
+        if (k.startsWith(PAGES_BODY_PREFIX)) keySet.add(k);
+      }
+    }
+    await chrome.storage.local.remove(Array.from(keySet));
     return { ok: true, cleared: idx.length };
   });
 }

@@ -75,10 +75,16 @@ def basic_tokenize(text):
     return re.findall(r"[^\W_]+|[^\sa-zA-Z0-9_]", spaced, re.UNICODE)
 
 
+MAX_WORD_CHARS = 100
+
+
 def wordpiece(tokens, vocab):
     pieces = ["[CLS]"]
     unk_id = vocab.get("[UNK]", 100)
     for tok in tokens[: MAX_TOKENS - 2]:
+        if len(tok) > MAX_WORD_CHARS:
+            pieces.append("[UNK]")
+            continue
         if tok in vocab:
             pieces.append(tok)
             continue
@@ -392,8 +398,8 @@ def guard_fit(rows):
     labels = [1.0 if r.get("y") == "anomaly" else 0.0 for r in rows if isinstance(r, dict) and str(r.get("q", "")).strip()]
     if len(texts) < 6:
         return {"error": "need >= 6 labeled queries"}
-    vecs = embed(texts[:128], is_query=True)
-    ya = np.array(labels[:128], dtype=np.float64)
+    vecs = embed(texts[:200], is_query=True)
+    ya = np.array(labels[:200], dtype=np.float64)
     clean_vecs = vecs[ya == 0.0]
     centroid = clean_vecs.mean(axis=0) if len(clean_vecs) > 0 else vecs.mean(axis=0)
     c_norm = float(np.linalg.norm(centroid))
@@ -444,7 +450,7 @@ def _topic_vec(label):
 def _score_topic_label(vec, label, models):
     key = str(label or "").strip().lower()
     m = models.get(key) if isinstance(models, dict) else None
-    cos = 0.0
+    best_cos = None
     prob = None
     if isinstance(m, dict):
         cent = m.get("centroid") or m.get("clean_centroid")
@@ -452,15 +458,13 @@ def _score_topic_label(vec, label, models):
             c_arr = np.array(cent, dtype=np.float32)
             c_norm = float(np.linalg.norm(c_arr))
             if c_norm > 1e-6:
-                cos = float(np.dot(vec, c_arr / c_norm))
+                best_cos = float(np.dot(vec, c_arr / c_norm))
         head = m.get("head")
         if isinstance(head, dict) and isinstance(head.get("w"), list) and len(head["w"]) == len(vec):
             z = float(np.dot(vec, np.array(head["w"], dtype=np.float32)) + float(head.get("b", 0.0)))
             prob = float(1.0 / (1.0 + np.exp(-max(-30.0, min(30.0, z)))))
-    if cos == 0.0 and not isinstance(m, dict):
-        cos = float(np.dot(vec, _topic_vec(key)))
-    else:
-        cos = max(cos, float(np.dot(vec, _topic_vec(key))))
+    proto_cos = float(np.dot(vec, _topic_vec(key)))
+    cos = proto_cos if best_cos is None else max(best_cos, proto_cos)
     return cos, prob
 
 
@@ -502,7 +506,10 @@ def topic_score(query, allow=None, block=None, models=None, candidates=None):
         c_vecs = embed([str(c)[:500] for c in candidates[:MAX_CANDIDATES]], is_query=False)
         cand_flags = []
         for cv in c_vecs:
-            ca_cos = max((_score_topic_label(cv, t, models)[0] for t in allow_list), default=0.0)
+            ca_eff = 0.0
+            for t in allow_list:
+                cs, cp = _score_topic_label(cv, t, models)
+                ca_eff = max(ca_eff, cs, cp if cp is not None else 0.0)
             cb_t, cb_cos, cb_p = None, -1.0, 0.0
             for t in block_list:
                 s, p = _score_topic_label(cv, t, models)
@@ -510,7 +517,7 @@ def topic_score(query, allow=None, block=None, models=None, candidates=None):
                     cb_t, cb_cos, cb_p = t, s, (p or 0.0)
             if block_list and (cb_cos >= 0.32 or cb_p >= 0.65):
                 cand_flags.append(cb_t)
-            elif allow and ca_cos < 0.16:
+            elif allow and ca_eff < 0.16:
                 cand_flags.append("off-topic")
             else:
                 cand_flags.append(None)

@@ -230,8 +230,10 @@ def rerank_task(payload):
                 if resp.get("id") != req_id:
                     continue
                 return resp
-            if _rerank_proc is not None or attempt > 0:
-                return None
+            # Timed out waiting for worker response: kill stuck child so its late
+            # stdout cannot desync or poison subsequent requests.
+            _shutdown_rerank()
+            return None
         return None
 
 
@@ -403,19 +405,26 @@ def fetch_pdf_text(url):
         except Exception:
             raise ValueError("password-protected PDF")
     meta = reader.metadata or {}
+    max_pdf_pages = 100
+    max_pdf_chars = 250000
     pages_text = []
-    for page in reader.pages:
+    total_chars = 0
+    for page in reader.pages[:max_pdf_pages]:
         try:
-            pages_text.append(page.extract_text() or "")
+            txt = page.extract_text() or ""
         except Exception:
-            pages_text.append("")
+            txt = ""
+        pages_text.append(txt)
+        total_chars += len(txt)
+        if total_chars >= max_pdf_chars:
+            break
     text = "\n\n".join(t.strip() for t in pages_text if t.strip())
     return {
         "ok": True,
         "text": text,
-        "title": (str(meta.title).strip() if meta.title else None),
-        "author": (str(meta.author).strip() if meta.author else None),
-        "pages": len(pages_text),
+        "title": (str(getattr(meta, "title", None)).strip() if getattr(meta, "title", None) else None),
+        "author": (str(getattr(meta, "author", None)).strip() if getattr(meta, "author", None) else None),
+        "pages": len(reader.pages),
         "pages_extracted": len(pages_text),
         "url": final_url,
     }
@@ -518,9 +527,10 @@ def youtube_transcript(video_id, lang):
     if not track:
         raise RuntimeError("no caption track for " + video_id)
     url = track[-1]["url"] if isinstance(track[-1], dict) else track[-1]
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        transcript = vtt_to_text(resp.read().decode("utf-8", "replace"))
+    _, status, _, data = ssrf_safe_fetch(url, timeout=25, max_bytes=2 * 1024 * 1024)
+    if status < 200 or status >= 300:
+        raise RuntimeError("caption fetch HTTP %d" % status)
+    transcript = vtt_to_text(data.decode("utf-8", "replace"))
     return {"ok": True, "transcript": transcript, "lang": used_lang}
 
 
@@ -549,7 +559,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _authed(self):
         header = self.headers.get("Authorization", "")
-        return bool(TOKEN) and hmac.compare_digest(header, "Bearer " + TOKEN)
+        return bool(TOKEN) and hmac.compare_digest(
+            header.encode("utf-8", "surrogateescape"),
+            ("Bearer " + TOKEN).encode("utf-8"),
+        )
 
     def _send(self, code, payload):
         body = json.dumps(payload).encode("utf-8")
@@ -677,7 +690,8 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RuntimeError) as e:
             self._send(502, {"error": str(e)})
         except Exception as e:
-            self._send(500, {"error": "%s: %s" % (type(e).__name__, e)})
+            print("handler error: %s: %s" % (type(e).__name__, e), file=sys.stderr, flush=True)
+            self._send(500, {"error": "internal error"})
 
 
 def _write_json(path_str, obj):

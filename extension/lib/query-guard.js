@@ -589,7 +589,7 @@ function classifyResultSignals(r, weighted, siteFilter, queryLower) {
     if (t.low.length >= 3 && regBase.includes(t.low)) brandHits++;
   }
   const authBoost = officialDomainBoost(cleanHost, r.url);
-  const queryHasHost = queryLower ? (queryLower.includes(reg) || queryLower.includes(cleanHost)) : false;
+  const queryHasHost = queryLower ? ((reg && queryLower.includes(reg)) || (cleanHost && queryLower.includes(cleanHost))) : false;
   const snipText = (r.snippet || '').trim();
   const isStorefront = !siteFilter && authBoost === 0 && !queryHasHost && (
     STOREFRONT_BLOG_PATH_RE.test(urlPath)
@@ -642,7 +642,8 @@ export function assessLinks(results, query) {
     const sig = classifyResultSignals(r, weighted, siteFilter, q);
     if (!sig) continue;
     const { host, reg, regBase, isStorefront, isSeoFarm, isListingBait, isWarezLure, isCloakedRedirect, isScamLureHost, isRiskyLure } = sig;
-    const hostInQuery = q.includes(reg) || q.includes(host.replace(/^www\./, ''));
+    const cleanH = host.replace(/^www\./, '');
+    const hostInQuery = (reg && q.includes(reg)) || (cleanH && q.includes(cleanH));
 
     if (!hostInQuery && (/^xn--/i.test(host) || /[^\x00-\x7F]/.test(host)) && !/[^\u0000-\u024F]/.test(q)) {
       r.flags.push('idn-homoglyph');
