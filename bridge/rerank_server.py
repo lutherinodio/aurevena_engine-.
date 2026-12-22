@@ -26,6 +26,7 @@ try:
     from geometric.diversity.dpp_select import dpp_greedy_select
     from geometric.domain.domain_simplex import DEFAULT_DOMAIN_PROTOS
     from geometric.isotropy.isotropy import apply_isotropy, fit_isotropy_stats
+    from geometric.ngram_head.ngram_logreg import load_model as load_ngram_model
     from geometric.noise.noise_gate import DEFAULT_NOISE_PROTOS, build_noise_subspace, clean_and_attenuate
     from geometric.pipeline.rank_pipeline import rerank_candidates_geometric
     HAS_GEOMETRIC = True
@@ -190,7 +191,7 @@ def distill(query, text, budget_chars):
 
     budget = max(400, int(budget_chars))
     if HAS_GEOMETRIC and len(sentences) >= 4:
-        noise_protos, noise_basis, _ = _geo_prototypes()
+        noise_protos, noise_basis, _, _ = _geo_prototypes()
         _, noise_mult, _ = clean_and_attenuate(q_vec, s_vec, noise_protos, basis=noise_basis)
         iso_stats = fit_isotropy_stats(s_vec, num_pcs=1, min_samples_for_pc=4, query_vec=q_vec if q else None)
         s_iso = apply_isotropy(s_vec, iso_stats)
@@ -254,7 +255,18 @@ def _geo_prototypes():
         noise_protos = embed(DEFAULT_NOISE_PROTOS, is_query=False)
         noise_basis = build_noise_subspace(noise_protos)
         domain_protos = embed(list(DEFAULT_DOMAIN_PROTOS.values()), is_query=False)
-        _GEO_CACHE["protos"] = (noise_protos, noise_basis, domain_protos)
+        ng_model = None
+        for p in (
+            os.path.join(BASE_DIR, "geometric", "ngram_head", "pretrained_head.json"),
+            os.path.join(os.path.dirname(BASE_DIR), "extension", "lib", "geometric", "ngram_head", "pretrained_head.json"),
+        ):
+            if os.path.exists(p):
+                try:
+                    ng_model = load_ngram_model(p)
+                except (OSError, ValueError):
+                    ng_model = None
+                break
+        _GEO_CACHE["protos"] = (noise_protos, noise_basis, domain_protos, ng_model)
     return _GEO_CACHE["protos"]
 
 
@@ -293,7 +305,7 @@ def rerank_candidates(query, candidates, docs=None):
             "text": text,
             "authority": _doc_authority(host, src_engine),
         })
-    noise_protos, noise_basis, domain_protos = _geo_prototypes()
+    noise_protos, noise_basis, domain_protos, ng_model = _geo_prototypes()
     out = rerank_candidates_geometric(
         query=str(query or ""),
         q_vec=q_vec,
@@ -302,6 +314,7 @@ def rerank_candidates(query, candidates, docs=None):
         noise_protos=noise_protos,
         noise_basis=noise_basis,
         domain_protos=domain_protos,
+        ngram_model=ng_model,
     )
     return [round(float(s), 4) for s in out["scores"]]
 

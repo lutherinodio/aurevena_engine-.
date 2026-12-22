@@ -31,6 +31,7 @@ warnings.filterwarnings("ignore", message="Unsupported platform \\(android\\)", 
 from geometric.domain.domain_simplex import DEFAULT_DOMAIN_PROTOS, domain_alignment_scores
 from geometric.isotropy.isotropy import fit_isotropy_stats, apply_isotropy, separability_snr
 from geometric.diversity.dpp_select import dpp_greedy_select, subspace_coverage
+from geometric.ngram_head.ngram_logreg import load_model as load_ngram_model
 from geometric.noise.noise_gate import DEFAULT_NOISE_PROTOS, build_noise_subspace, clean_and_attenuate
 from geometric.pipeline.rank_pipeline import rerank_candidates_geometric
 import rerank_server
@@ -97,6 +98,7 @@ def run_benchmark():
     noise_protos = rerank_server.embed(DEFAULT_NOISE_PROTOS, is_query=False)
     noise_basis = build_noise_subspace(noise_protos)
     domain_protos = rerank_server.embed(list(DEFAULT_DOMAIN_PROTOS.values()), is_query=False)
+    ng_model = load_ngram_model(os.path.join(REPO_ROOT, "extension", "lib", "geometric", "ngram_head", "pretrained_head.json"))
     rss_before_geo_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
 
     pos_raw_sims, neg_raw_sims = [], []
@@ -142,6 +144,7 @@ def run_benchmark():
             noise_basis=noise_basis,
             domain_protos=domain_protos,
             q_specificity=case.get("q_specificity", 0.5),
+            ngram_model=ng_model,
         )
         geo_order = geo_out["order"]
         iso_sims = np.array([det["iso_sim"] for det in geo_out["details"]], dtype=np.float64)

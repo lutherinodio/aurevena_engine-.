@@ -5,6 +5,7 @@ import { geometricHybridScore, idfLexicalCoverages } from '../fusion/geo_fusion.
 import { knnConsensusRank } from '../graph/knn_rank.mjs';
 import { applyIsotropy, dot, fitIsotropyStats } from '../isotropy/isotropy.mjs';
 import { poincareSimilarity } from '../manifold/poincare.mjs';
+import { predictNgramLogreg } from '../ngram_head/ngram_logreg.mjs';
 import { cleanAndAttenuate } from '../noise/noise_gate.mjs';
 
 export function rerankCandidatesGeometric({
@@ -15,7 +16,8 @@ export function rerankCandidatesGeometric({
   noiseProtos = [],
   noiseBasis = null,
   domainProtos = [],
-  qSpecificity = 0.6
+  qSpecificity = 0.6,
+  ngramModel = null
 }) {
   if (!Array.isArray(docs) || docs.length === 0 || !Array.isArray(docVecs) || docVecs.length !== docs.length) {
     return { scores: [], order: [] };
@@ -30,6 +32,21 @@ export function rerankCandidatesGeometric({
   const dom = domainProtos.length > 0
     ? domainAlignmentScores(qVec, docVecs, domainProtos)
     : { alignments: new Array(docs.length).fill(1) };
+
+  if (ngramModel) {
+    const ngAll = predictNgramLogreg(ngramModel, [String(query || '')].concat(texts));
+    const qNg = ngAll[0] || {};
+    const qSpam = Math.max(qNg.seo_spam || 0, qNg.boilerplate_nav || 0, qNg.prompt_injection || 0);
+    const qBio = qNg.biomedical || 0;
+    for (let i = 0; i < docs.length; i++) {
+      const dNg = ngAll[i + 1] || {};
+      const dSpam = Math.max(dNg.seo_spam || 0, dNg.boilerplate_nav || 0, dNg.prompt_injection || 0);
+      const exSpam = Math.max(0, dSpam - Math.max(0.35, qSpam + 0.15));
+      const exBio = Math.max(0, (dNg.biomedical || 0) - Math.max(0.35, qBio + 0.15));
+      if (exSpam > 0) noise.multipliers[i] *= Math.exp(-2.2 * exSpam);
+      if (exBio > 0) dom.alignments[i] *= Math.exp(-1.8 * exBio);
+    }
+  }
 
   const isoStats = fitIsotropyStats(docVecs, { numPcs: 2, minSamplesForPc: 4, queryVec: qVec });
   const qIso = applyIsotropy(qVec, isoStats);

@@ -1,16 +1,20 @@
+<p align="center">
+  <img src="assets/aurevena-search-icon.jpg" width="128" alt="Aurevena Search icon" />
+</p>
+
 # Aurevena Search
 
-Keyless web/news search, clean Markdown/PDF/YouTube reading, domain safety checks, and `MiniLM-L6` INT8 semantic rerank, distillation, query-guard & topic-control MCP plugin + local Python bridge (`v1.30.0`).
+Keyless web/news search, clean Markdown/PDF/YouTube reading, domain safety checks, `MiniLM-L6` INT8 geometric semantic reranking & orthogonal DPP distillation, `~27 KB` pure-NumPy/JS char/word n-gram `LogisticRegression` filtering, query-guard & topic-control MCP plugin + local Python bridge (`v1.31.1`).
 
 > **Visual Setup & License Explorer**: Open [`docs/index.html`](docs/index.html) in a browser for an interactive CSS GUI covering architecture, OS-specific bridge setup, config/env reference, and Apache-2.0 / GPL-3.0 / third-party license boundaries.
 
 ## Local Bridge (`se-bridge`, `127.0.0.1:8771`)
 Requires `python3`. Activate the loopback bridge per host via `./scripts/start-bridge.sh [owner/repo]` (idempotent; supports `SE_BRIDGE_PORT`, logs to `~/.search-engine/bridge.log`, manages `~/.search-engine/bridge.pid`, and auto-initializes `~/.search-engine/bridge.json` on missing config) to unlock `/health` capabilities (`html_extract`, `tls_fetch`, `pdf`, `youtube_transcript`, `rerank`, `embed`, `query_guard`, `topic_control`, `issue_report`):
-- **`MiniLM-L6` INT8 ONNX (`~23 MB` on disk, `~88 MB` RSS via `onnxruntime` + `numpy`)**: semantic search reranking (`/rerank`), embeddings (`/embed`), query-focused extractive distillation (`distill: true` via `/distill`), semantic query guard/classifier (`/guard/query`, `/guard/fit`), and SetFit topic control (`/topic/score`)
+- **`MiniLM-L6` INT8 ONNX + Modular Geometric Stack (`~23 MB` model, `~84–88 MB` RSS via `onnxruntime` + `numpy`)**: query-safe cone `isotropy`, `noise` subspace projection, `domain` simplex alignment (`Bhattacharyya` affinity), Poincaré ball depth specificity (`manifold`), duplicate-damped k-NN Personalized PageRank (`graph`), weighted geometric-mean IDF `fusion`, and orthogonal subspace DPP `distill` ([`geometric/`](geometric/README.md))
 - **Documents & Media**: `pypdf` PDF extraction (`/extract/pdf`), `yt-dlp` YouTube caption transcripts (`/youtube/transcript`), Python `urllib.request` HTTP fallback (`/fetch`), and `HTMLParser` fallback (`/extract/html`)
 - **Issue Filing**: sanitized, rate-limited (`<= 5/hr`) `gh issue create` submission for `dispatch` (`/issue`, falling back to pre-filled GitHub Issue URLs when `gh` is unauthed or the bridge is offline)
 
-**Without `se-bridge` running**, core web/news `scout`, MediaWiki/HTML `read` (clean GFM tables, lazy `data-src` images, portrait upscaling, `save` to `.md`), `pulse`, pure-JS anomaly/topic guards, and BM25+MMR distillation fallback still run inside the extension.
+**Without `se-bridge` running**, core web/news `scout`, MediaWiki/HTML `read` (clean GFM tables, lazy `data-src` images, portrait upscaling, `save` to `.md`), `pulse`, pure-JS `~27 KB` hashed char/word n-gram + `int8` `LogisticRegression` classifier (`extension/lib/geometric/ngram_head/`), anomaly/topic guards, and BM25+MMR distillation fallback still run offline inside the extension.
 
 ## Commands (`extension/manifest.json`)
 

@@ -7,6 +7,7 @@ from geometric.fusion.geo_fusion import geometric_hybrid_score, idf_lexical_cove
 from geometric.graph.knn_rank import knn_consensus_rank
 from geometric.isotropy.isotropy import apply_isotropy, fit_isotropy_stats
 from geometric.manifold.poincare import estimate_url_specificity, poincare_similarity_scores
+from geometric.ngram_head.ngram_logreg import predict_ngram_logreg
 from geometric.noise.noise_gate import clean_and_attenuate
 
 
@@ -19,8 +20,9 @@ def rerank_candidates_geometric(
     noise_basis,
     domain_protos,
     q_specificity=0.6,
+    ngram_model=None,
 ):
-    """Score search candidates via noise gate, domain simplex, isotropy, Poincare, fusion, and k-NN PPR."""
+    """Score search candidates via noise gate, domain simplex, n-gram head, isotropy, Poincare, fusion, and k-NN PPR."""
     if not docs:
         return {"scores": [], "order": [], "details": []}
 
@@ -31,6 +33,20 @@ def rerank_candidates_geometric(
 
     _, noise_mult, _ = clean_and_attenuate(q_vec, doc_vecs, noise_protos, basis=noise_basis)
     dom_align, dom_drift = domain_alignment_scores(q_vec, doc_vecs, domain_protos)
+
+    if ngram_model is not None:
+        ng_all = predict_ngram_logreg(ngram_model, [str(query or "")] + texts)
+        q_ng, doc_ng = ng_all[0], ng_all[1:]
+        q_spam = max(q_ng.get("seo_spam", 0.0), q_ng.get("boilerplate_nav", 0.0), q_ng.get("prompt_injection", 0.0))
+        q_bio = q_ng.get("biomedical", 0.0)
+        for i in range(len(docs)):
+            d_spam = max(doc_ng[i].get("seo_spam", 0.0), doc_ng[i].get("boilerplate_nav", 0.0), doc_ng[i].get("prompt_injection", 0.0))
+            ex_spam = max(0.0, d_spam - max(0.35, q_spam + 0.15))
+            ex_bio = max(0.0, doc_ng[i].get("biomedical", 0.0) - max(0.35, q_bio + 0.15))
+            if ex_spam > 0.0:
+                noise_mult[i] *= float(np.exp(-2.2 * ex_spam))
+            if ex_bio > 0.0:
+                dom_align[i] *= float(np.exp(-1.8 * ex_bio))
 
     iso_stats = fit_isotropy_stats(doc_vecs, num_pcs=2, min_samples_for_pc=4, query_vec=q_vec)
     q_iso = apply_isotropy(np.asarray(q_vec, dtype=np.float32).reshape(1, -1), iso_stats)[0]
