@@ -20,6 +20,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install Python test dependencies
+        run: python -m pip install --no-cache-dir "numpy>=1.26.0"
+
       - name: Syntax checks
         run: |
           node --check extension/worker.js
