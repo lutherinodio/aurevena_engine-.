@@ -10,7 +10,7 @@
 Aurevena Search pairs a standalone browser-extension MCP plugin (`scout`, `read`, `pulse`, `dispatch`, `customize`) with an optional loopback Python bridge (`se-bridge`) running quantized `MiniLM-L6` geometry, SSRF-pinned fetching, PDF/YouTube extraction, and local domain safety checks.
 
 > [!NOTE]
-> **Development Note:** Built by AI agents and configured on the host by a human maintainer. Core workflows currently function, though not every file has been audited line by line and parts remain experimental. Report any bugs or issues directly on [GitHub Issues](https://github.com/lutherinodio/search-engine/issues) or via `dispatch`.
+> **AI-Authored · Human Setup · Experimental:** Built by AI agents and configured on the host by a human maintainer. Core workflows function under automated CI checks, though not every file has been audited line by line — read [Development & Legal Notice](#development--legal-notice) before public reuse, and report issues on [GitHub Issues](https://github.com/lutherinodio/search-engine/issues) or via `dispatch`.
 
 > [!TIP]
 > **Visual Setup & License Explorer:** Open [`docs/index.html`](docs/index.html) in a browser for an interactive CSS GUI covering architecture, OS-specific bridge setup, config/env reference, and Apache-2.0 / GPL-3.0 / third-party license boundaries.
@@ -18,22 +18,22 @@ Aurevena Search pairs a standalone browser-extension MCP plugin (`scout`, `read`
 ## Architecture at a Glance
 
 ```mermaid
-flowchart LR
+flowchart TB
   Agent["AI Agent / MCP Host"] -->|scout, read, pulse, dispatch, customize| Ext["Extension Sandbox (extension/)"]
   subgraph ExtBox["Runs Offline Inside Browser Extension"]
-    direction TB
-    Guard["Query & Topic Guards + HaGeZi Host Vetting"]
-    Engines["14 Search Engines + MediaWiki / Site Mapper"]
-    Reader["HTML -> Clean Markdown Reader & ~27 KB LogReg Filter"]
-    Prefs["se|prefs + Audit Ring + Local Corpus Cache"]
+    direction LR
+    Guard["Query & Topic Guards + HaGeZi"]
+    Engines["14 Engines + Site Mapper"]
+    Reader["HTML -> Markdown + ~27 KB LogReg"]
+    Prefs["se|prefs + Local Corpus Cache"]
   end
   Ext --> ExtBox
   Ext -.->|"127.0.0.1:8771 + Bearer Token (Optional)"| Bridge["se-bridge (bridge/)"]
   subgraph BridgeBox["Runs Locally When Activated"]
-    direction TB
-    MiniLM["MiniLM-L6 INT8 (~23 MB) + Geometric Rerank / DPP"]
-    Media["pypdf (/extract/pdf) + yt-dlp (/youtube/transcript)"]
-    Net["Single-DNS Pinned-IP Fetch + gh Issue Dispatch"]
+    direction LR
+    MiniLM["MiniLM-L6 INT8 (~23 MB) + Rerank / DPP"]
+    Media["pypdf + yt-dlp Transcripts"]
+    Net["Pinned-IP Fetch + gh Dispatch"]
   end
   Bridge --> BridgeBox
 ```
@@ -65,24 +65,49 @@ Requires `python3`. Start the loopback helper via `./scripts/start-bridge.sh [ow
 > Owner topic policy (`~/.search-engine/policy.json`, initialized with `mode: "off"`), domain trust overrides (`~/.search-engine/distrust.json`), and bridge bearer auth (`~/.search-engine/bridge.json`, `24`-byte hex token) are host-only and cannot be modified through MCP tools.
 
 <details>
-<summary><strong>Example Research Loop (2-Step Discovery -&gt; Corroboration)</strong></summary>
+<summary><strong>Example Research Loop (Scout -&gt; Batched Read -&gt; Customize)</strong></summary>
+
+1. Discover lead sources as readable Markdown:
 
 ```json
-// 1. Discover lead sources as readable Markdown
-{ "tool": "scout", "args": { "query": "SQLite WAL mode concurrency limitations", "max_results": 6 } }
+{
+  "tool": "scout",
+  "args": {
+    "query": "SQLite WAL mode concurrency limitations",
+    "max_results": 6
+  }
+}
+```
 
-// 2. Follow primary docs in one batched budget-capped read
+2. Follow primary docs in one batched budget-capped read:
+
+```json
 {
   "tool": "read",
   "args": {
-    "urls": ["https://sqlite.org/wal.html", "https://sqlite.org/lockingv3.html"],
+    "urls": [
+      "https://sqlite.org/wal.html",
+      "https://sqlite.org/lockingv3.html"
+    ],
     "query": "checkpoint readers writers",
     "max_chars": 4000
   }
 }
+```
 
-// 3. Persist personal defaults across plugin updates
-{ "tool": "customize", "args": { "action": "set", "prefs": { "default_max_results": 8, "default_save_dir": "~/research-notes" } } }
+3. Persist personal defaults across plugin updates:
+
+```json
+{
+  "tool": "customize",
+  "args": {
+    "action": "set",
+    "prefs": {
+      "default_max_results": 8,
+      "default_save_dir": "~/research-notes"
+    }
+  }
+}
 ```
 
 </details>
@@ -100,6 +125,15 @@ Requires `python3`. Start the loopback helper via `./scripts/start-bridge.sh [ow
 1. Clone (or fork) this repo; to rebrand a fork idempotently to your own GitHub repo/ID, run `./scripts/fork-setup.sh <owner/repo> [plugin-id] [plugin-name]`.
 2. Run `./scripts/setup.sh` + `./scripts/start-bridge.sh`.
 3. Package a deterministic ZIP via `./scripts/package-extension.sh` (outputs `dist/<id>-<version>.zip` + SHA-256), then open **App plugins -> Add ZIP**, toggle **On**, and enable it in **MCP settings**.
+
+## Development & Legal Notice
+
+1. **AI Authorship & Audit Scope:** Code and documentation in this repository were generated with AI agents; a human maintainer (`lutherinodio`) selected the features, configured the host environment, and oversaw issue fixes. Automated syntax checks and unit tests run in CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)), but not every line of every module has been manually security-audited.
+2. **Copyright Scope (No Claim Over Pure AI Output):** Under U.S. copyright law (and U.S. Copyright Office guidance), material generated purely by AI from prompts without sufficient human expressive control or creative modification is **not copyrightable**. The Apache License 2.0 `Copyright 2026 lutherinodio` notice covers only original human-authored text, code edits, documentation, or creative selection/arrangement where legally protectable, and asserts no exclusive rights over unedited AI-generated code blocks.
+3. **No Warranty & No Liability ([`LICENSE`](LICENSE), Sections 7–9):** The software is provided **"AS IS"**, without express or implied warranties of security, accuracy, uptime, or fitness for a particular purpose. Contributors are not liable for damages arising from running, modifying, or redistributing this repository. Anyone distributing modified forks assumes sole responsibility for their own builds and warranties.
+4. **Trademarks & Forks ([`LICENSE`](LICENSE), Section 6):** Apache-2.0 grants no trademark rights. Redistributed or modified builds must not misrepresent themselves as official releases of `lutherinodio/search-engine` — use [`scripts/fork-setup.sh`](scripts/fork-setup.sh) to assign your own plugin ID, name, and issue tracker.
+5. **External Search & Third-Party Licenses ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)):** Queries and fetched pages still contact external search engines and origin websites (which may enforce bot gates or terms of service), and extracted text is always marked `untrusted: true`. Optional model weights (`all-MiniLM-L6-v2`, Apache-2.0) and runtime blocklists (`HaGeZi`, GPL-3.0 data) are downloaded separately and remain governed by their upstream licenses.
+6. **Issue Reporting:** Found a bug, parser failure, or security concern? Open an issue directly on [GitHub Issues](https://github.com/lutherinodio/search-engine/issues) (never attach `~/.search-engine/bridge.json` or bearer tokens).
 
 ## License & Notices
 
