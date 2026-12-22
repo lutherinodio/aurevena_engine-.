@@ -386,7 +386,7 @@ export async function fetchJsonChecked(url, options, label, timeoutMs) {
     if (e && e.name === 'AbortError') throw new Error(label + ' request timed out');
     throw new Error(label + ' network error: ' + (e && e.message ? e.message : String(e)));
   }
-  const body = await resp.text();
+  const body = await readCappedResponseBody(resp, url);
   if (!resp.ok) throw new Error(label + ' HTTP ' + resp.status);
   try { return JSON.parse(body); } catch (e) { throw new Error(label + ' returned non-JSON body'); }
 }

@@ -138,11 +138,13 @@
           },
           "max_chars": {
             "default": 0,
+            "maximum": 500000,
             "minimum": 0,
             "type": "integer"
           },
           "offset": {
             "default": 0,
+            "maximum": 5000000,
             "minimum": 0,
             "type": "integer"
           },
@@ -321,5 +323,5 @@
     "scripting",
     "antigemFiles"
   ],
-  "version": "1.33.1"
+  "version": "1.33.2"
 }

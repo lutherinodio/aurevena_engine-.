@@ -582,7 +582,8 @@ function feedXmlToMarkdown(xml, baseUrl) {
       const dateRaw = cleanText((e.match(/<(?:updated|published)[^>]*>([\s\S]*?)<\/(?:updated|published)>/i) || [])[1] || '');
       const summary = cleanText((e.match(/<(?:summary|content)[^>]*>([\s\S]*?)<\/(?:summary|content)>/i) || [])[1] || '').slice(0, 400);
       if (!title) continue;
-      lines.push('## ' + (isHttpUrl(href) ? '[' + title + '](' + href + ')' : title));
+      const safeTitle = title.replace(/[\r\n]+/g, ' ').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+      lines.push('## ' + (isHttpUrl(href) ? '[' + safeTitle + '](' + href + ')' : title));
       if (dateRaw) lines.push('*' + (parseDateLike(dateRaw, Date.now()) || dateRaw) + '*');
       if (summary) lines.push('', summary);
       lines.push('');
@@ -593,7 +594,8 @@ function feedXmlToMarkdown(xml, baseUrl) {
     for (const it of items) {
       if (!it.title) continue;
       const href = isHttpUrl(it.link) ? it.link : '';
-      lines.push('## ' + (href ? '[' + it.title + '](' + href + ')' : it.title));
+      const safeTitle = it.title.replace(/[\r\n]+/g, ' ').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+      lines.push('## ' + (href ? '[' + safeTitle + '](' + href + ')' : it.title));
       if (it.date) lines.push('*' + (parseDateLike(it.date, Date.now()) || it.date) + '*');
       if (it.desc) lines.push('', it.desc.slice(0, 400));
       lines.push('');
@@ -1108,7 +1110,7 @@ export async function fetchPageDocument(parsed, format, options) {
   if (yt) {
     const yResp = await fetchWithTimeout(yt.canonical, {}, FETCH_TIMEOUT_MS);
     assertPublicUrl(yResp.url || yt.canonical);
-    const yHtml = await yResp.text();
+    const yHtml = await readCappedResponseBody(yResp, yResp.url || yt.canonical);
     if (yResp.ok) {
       const doc = parseYouTubeWatchHtml(yHtml, yt, yResp.status);
       if (doc) {
@@ -1193,7 +1195,7 @@ export async function fetchPageDocument(parsed, format, options) {
         if (!/text\/|json|xml|javascript|markdown|plain|utf-?8|charset/i.test(rawType)) {
           throw new Error('github raw: non-text content type (' + rawType + ') for ' + parsed.href);
         }
-        const rawBody = await rResp.text();
+        const rawBody = await readCappedResponseBody(rResp, ghRaw.rawUrl);
         const outFormat = (ghRaw.isMarkdown && format !== 'text') || format === 'markdown' ? 'markdown' : 'text';
         return {
           url: parsed.href,

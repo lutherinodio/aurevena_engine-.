@@ -87,7 +87,8 @@ import {
   forgetLocalCorpusUrl,
   formatLocalSnippet,
   indexPage,
-  listLocalCorpus
+  listLocalCorpus,
+  shortHash
 } from './lib/corpus.js';
 import {
   DEFAULT_PREFS,
@@ -297,12 +298,6 @@ function buildEngineFilter(args, defaultExclude) {
     throw new Error('invalid argument: no engines left after filter');
   }
   return { allowed: allowed, explicit: !!engines };
-}
-
-function shortHash(s) {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
-  return (h >>> 0).toString(36);
 }
 
 // Context terms fused into ranking only (never sent to engines). Tokens that
@@ -984,6 +979,7 @@ export async function executeSearch(args, validatedQuery, retryState) {
     result_count: results.length,
     elapsed_ms: elapsedMs,
     flagged_count: flagged.length,
+    untrusted: true,
     results: results
   };
   if (siteMap) value.site_map = siteMap;
@@ -1217,7 +1213,8 @@ async function maybeSaveMarkdown(doc, output, opts) {
   try {
     // Save the full document (uncapped); a filtered query saves the extract.
     const full = formatFetchOutput(doc, 0, 0, opts.query || '', false, null, opts.fmtOpts);
-    const header = '# ' + (doc.title || 'Untitled') + '\n\n> Source: ' + doc.url
+    const safeTitle = String(doc.title || 'Untitled').replace(/[\r\n]+/g, ' ').trim() || 'Untitled';
+    const header = '# ' + safeTitle + '\n\n> Source: ' + doc.url
       + ' — fetched ' + new Date().toISOString().slice(0, 10) + '\n\n';
     const saved = await saveMarkdownFile(opts.saveDir, pageFileName(doc.url, doc.title), header + full.text);
     return Object.assign({}, output, { saved_to: saved });
@@ -1228,8 +1225,8 @@ async function maybeSaveMarkdown(doc, output, opts) {
 
 export async function toolFetchPage(args) {
   const prefs = await getUserPrefs();
-  const maxChars = clampInt(args && args.max_chars, 0, 0, null, 'max_chars');
-  const offset = clampInt(args && args.offset, 0, 0, null, 'offset');
+  const maxChars = clampInt(args && args.max_chars, 0, 0, 500000, 'max_chars');
+  const offset = clampInt(args && args.offset, 0, 0, 5000000, 'offset');
   const query = args && typeof args.query === 'string' ? args.query.trim().slice(0, 200) : '';
   const includeLinks = !!(args && args.include_links === true);
   const hasExplicitFormat = !!(args && args.format !== undefined && args.format !== null && args.format !== '');
@@ -1381,7 +1378,7 @@ function buildIssueFallbackUrl(report, repo) {
     'Kind: `' + report.kind + '`',
     'Status: `' + report.verification.status + '`',
     report.target ? 'Target: `' + report.target.replace(/`/g, '') + '`' : '',
-    report.detail ? '\nDetail:\n' + report.detail : ''
+    report.detail ? '\nDetail:\n' + String(report.detail).replace(/`/g, '') : ''
   ].filter(Boolean).join('\n').slice(0, 1500);
   return 'https://github.com/' + cleanRepo + '/issues/new?title=' + encodeURIComponent(title) + '&body=' + encodeURIComponent(body);
 }

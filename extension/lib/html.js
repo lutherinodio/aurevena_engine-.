@@ -388,8 +388,8 @@ function tableToMarkdown(inner, baseUrl, codeBlocks, depth = 0) {
       if (Array.isArray(codeBlocks)) {
         cell = cell.replace(/\uE000SE_CB_(\d+)\uE000/g, (_, idx) => {
           const blk = codeBlocks[Number(idx)] || '';
-          if (!blk.startsWith('```')) return blk;
-          const body = blk.replace(/^```[^\n]*\n?|\n?```$/g, '').replace(/\s+/g, ' ').trim();
+      if (!/^`{3,}/.test(blk)) return blk;
+      const body = blk.replace(/^`+[^\n]*\n?|\n?`+$/g, '').replace(/\s+/g, ' ').trim();
           return body ? '`' + body.replace(/`/g, '') + '`' : '';
         });
       }
@@ -534,7 +534,12 @@ export function htmlToMarkdown(html, baseUrl) {
       .replace(/\r\n?/g, '\n')
       .replace(/^\n+|\n+$/g, '');
     const slot = codeBlocks.length;
-    codeBlocks.push('```' + langTag + '\n' + rawCode + '\n```');
+    let maxRun = 2;
+    for (const run of rawCode.matchAll(/`+/g)) {
+      if (run[0].length > maxRun) maxRun = run[0].length;
+    }
+    const fence = '`'.repeat(maxRun + 1);
+    codeBlocks.push(fence + langTag + '\n' + rawCode + '\n' + fence);
     return '\n\uE000SE_CB_' + slot + '\uE000\n';
   });
   t = t.replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, (svg) => {

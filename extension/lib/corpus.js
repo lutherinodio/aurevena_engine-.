@@ -32,7 +32,7 @@ const LOCAL_STOP_WORDS = new Set([
   'notes', 'info', 'overview', 'example', 'examples'
 ]);
 
-function shortHash(s) {
+export function shortHash(s) {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
