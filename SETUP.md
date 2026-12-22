@@ -4,6 +4,8 @@ Follow these steps when setting up **Aurevena Search** on a host. Never grant ex
 
 ## 1. Install Python Dependencies
 
+Requires **`python3`** (`scripts/setup.sh` checks imports and prints missing install commands rather than auto-installing):
+
 - **Android / Termux**:
   ```bash
   pkg install python-numpy python-onnxruntime pypdf yt-dlp
@@ -18,26 +20,33 @@ Follow these steps when setting up **Aurevena Search** on a host. Never grant ex
 
 ```bash
 chmod +x scripts/setup.sh scripts/start-bridge.sh
-./scripts/setup.sh lutherinodio/search-engine
+./scripts/setup.sh [owner/repo]   # defaults to lutherinodio/search-engine
 ```
 
-This idempotently:
-1. Downloads `MiniLM-L6` INT8 (`model_quantized.onnx` `22 MB` + `vocab.txt` `227 KB`, `~23 MB` total) into `bridge/models/minilm/`.
+`setup.sh` is **idempotent** (safe to re-run after partial network failures; skips already-downloaded non-empty files):
+1. Creates `~/.search-engine/` (`0700`) and downloads `MiniLM-L6` INT8 (`model_quantized.onnx` `22 MB` + `vocab.txt` `227 KB`, `~23 MB` total) into `bridge/models/minilm/`.
 2. Downloads HaGeZi Multi domain blocklist (`~3.9 MB`, `~202k` domains) into `extension/data/hagezi-multi.txt`.
-3. Generates a per-install random `24`-byte hex bearer token in `~/.search-engine/bridge.json` (`0600`) and initializes `~/.search-engine/policy.json` (`mode: "off"`).
+3. Generates a per-install random `24`-byte hex bearer token in `~/.search-engine/bridge.json` (`0600`, recording `url` from `SE_BRIDGE_PORT`) and initializes `~/.search-engine/policy.json` (`0600`, `mode: "off"`).
+4. Verifies `python3` package imports (`numpy`, `onnxruntime`, `pypdf`, `yt_dlp`) and prints the OS install command if any are missing.
 
 ## 3. Activate `se-bridge` (`127.0.0.1:8771`)
 
 Start the local bridge (required for PDFs, YouTube transcripts, `MiniLM-L6` rerank/distill/topic-control/query-guard, Python HTTP `/fetch` fallback, and `gh` issue filing):
 
 ```bash
-./scripts/start-bridge.sh
+./scripts/start-bridge.sh [owner/repo]   # optional SE_BRIDGE_PORT (default 8771)
 ```
+
+Runtime & process management:
+- **Idempotent single-instance startup**: if `~/.search-engine/bridge.json` is absent, runs `--init` (`0600`); if `/health` already responds on `127.0.0.1:$SE_BRIDGE_PORT`, exits `0`; otherwise stops any prior PID in `~/.search-engine/bridge.pid`, launches in the background writing logs to `~/.search-engine/bridge.log` (truncated per start via `>`), and polls `/health` (`25`×`0.2s` = `5s`). One bridge instance per host (`bridge.pid` is shared).
+- **Custom port**: export `SE_BRIDGE_PORT` before `--init` / `./scripts/start-bridge.sh` so `bridge.json` records `http://127.0.0.1:$SE_BRIDGE_PORT` for the extension.
+- **Stop / Uninstall**: run `kill "$(cat ~/.search-engine/bridge.pid)"` to stop; remove `~/.search-engine/`, `bridge/models/`, and `extension/data/hagezi-multi.txt` to clean up local state.
 
 Verify health & reported capabilities (`html_extract`, `tls_fetch`, `pdf`, `youtube_transcript`, `rerank`, `embed`, `query_guard`, `topic_control`, `issue_report`):
 ```bash
+PORT="${SE_BRIDGE_PORT:-8771}"
 TOKEN=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.search-engine/bridge.json")))["token"])')
-curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8771/health
+curl -fsS -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/health"
 ```
 
 Security guarantees:

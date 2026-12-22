@@ -3,7 +3,7 @@
 Keyless web/news search, clean Markdown/PDF/YouTube reading, domain safety checks, and `MiniLM-L6` INT8 semantic rerank, distillation, query-guard & topic-control MCP plugin + local Python bridge (`v1.30.0`).
 
 ## Local Bridge (`se-bridge`, `127.0.0.1:8771`)
-Activate the loopback bridge per host via `./scripts/start-bridge.sh` to unlock neural and binary capabilities:
+Requires `python3`. Activate the loopback bridge per host via `./scripts/start-bridge.sh [owner/repo]` (idempotent; supports `SE_BRIDGE_PORT`, logs to `~/.search-engine/bridge.log`, manages `~/.search-engine/bridge.pid`, and auto-initializes `~/.search-engine/bridge.json` on missing config) to unlock `/health` capabilities (`html_extract`, `tls_fetch`, `pdf`, `youtube_transcript`, `rerank`, `embed`, `query_guard`, `topic_control`, `issue_report`):
 - **`MiniLM-L6` INT8 ONNX (`~23 MB` on disk, `~88 MB` RSS via `onnxruntime` + `numpy`)**: semantic search reranking (`/rerank`), embeddings (`/embed`), query-focused extractive distillation (`distill: true` via `/distill`), semantic query guard/classifier (`/guard/query`, `/guard/fit`), and SetFit topic control (`/topic/score`)
 - **Documents & Media**: `pypdf` PDF extraction (`/extract/pdf`), `yt-dlp` YouTube caption transcripts (`/youtube/transcript`), Python `urllib.request` HTTP fallback (`/fetch`), and `HTMLParser` fallback (`/extract/html`)
 - **Issue Filing**: sanitized, rate-limited (`<= 5/hr`) `gh issue create` submission for `dispatch` (`/issue`, falling back to pre-filled GitHub Issue URLs when `gh` is unauthed or the bridge is offline)
@@ -19,7 +19,7 @@ Activate the loopback bridge per host via `./scripts/start-bridge.sh` to unlock 
 | `pulse` | Direct X/Twitter status reading (tab + API/oEmbed) with Google News mentions fallback (`handle`, `url`, or `query`). |
 | `dispatch` | Re-tests failing engines/sites/fetches (`report`) or reviews saved reports (`action: "review"`) and files via `se-bridge` or returns a pre-filled GitHub Issue URL. |
 
-Owner policy (`~/.search-engine/policy.json`), domain trust overrides (`~/.search-engine/distrust.json`), and bridge bearer auth (`~/.search-engine/bridge.json`) are host-only and read-only inside the extension.
+Owner policy (`~/.search-engine/policy.json`, initialized with `mode: "off"`), domain trust overrides (`~/.search-engine/distrust.json`), and bridge bearer auth (`~/.search-engine/bridge.json`, `24`-byte hex token) are host-only and read-only inside the extension.
 
 ## Install & Activate
 
