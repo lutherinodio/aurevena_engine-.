@@ -385,13 +385,20 @@ const richHtml = `
   <pre data-lang="bash">echo ok</pre>
   <details><summary>More info</summary><p>Inside accordion.</p></details>
   <dl><dt>Term A</dt><dd>Definition A</dd></dl>
+  <div class="wikia-slideshow-toolbar"><div><span class="wikia-slideshow-toolbar-counter">1/2</span></div></div>
+  <ul class="wikia-slideshow-images"><li><a class="image"><img data-src="https://static.wikia.nocookie.net/onepunchman/images/9/97/Serious_Sneeze_hits_the_Jupiter.png/revision/latest/scale-to-width-down/200?cb=20220723042644" alt="Saitama dispersing gases."></a><div class="wikia-slideshow-image-caption">Saitama dispersing gases.</div></li></ul>
+  <ul><li><figure><a class="image"><img data-src="https://static.wikia.nocookie.net/onepunchman/images/d/df/Saitama_using_Serious_Table_Flip_against_Garou.png/revision/latest/scale-to-width-down/200?cb=20220827041312" alt="Saitama performs Serious Table Flip."></a><figcaption>Saitama performs <b>Serious Table Flip</b>.</figcaption></figure><b>Serious Table Flip</b>: Flips ground near <a href="https://en.wikipedia.org/wiki/Star_system" class="extiw">star systems</a><sup><small><span class="explain" title="This is a link to Wikipedia">W</span></small></sup>.</li></ul>
 `;
-const mdOut = htmlMod.namespace.htmlToMarkdown(richHtml, 'https://example.org/doc');
+const mdOut = htmlMod.namespace.htmlToMarkdown(richHtml, 'https://onepunchman.fandom.com/wiki/Saitama');
 assert.ok(!mdOut.startsWith('Skip to content'), 'leading skip link removed');
 assert.ok(mdOut.includes('```python\ndef hi():'), 'highlight-source-python preserves fence language');
 assert.ok(mdOut.includes('```bash\necho ok\n```'), 'data-lang preserves fence language');
 assert.ok(mdOut.includes('**More info**') && mdOut.includes('Inside accordion.'), 'details/summary formatted cleanly');
 assert.ok(mdOut.includes('**Term A**') && mdOut.includes(': Definition A'), 'dl/dt/dd formatted cleanly');
+assert.ok(!mdOut.includes('- !['), 'list images unwrapped from bullet prefix');
+assert.ok(!mdOut.includes('1/2'), 'slideshow counter stripped');
+assert.ok(!mdOut.includes('star systemsW') && mdOut.includes('[star systems](https://en.wikipedia.org/wiki/Star_system).'), 'Fandom W badge stripped');
+assert.equal(mdOut.match(/Saitama performs/g).length, 1, 'duplicate bold figcaption inside figure+li collapsed');
 
 // 6. corpus.js unit behavior
 assert.equal(corpusMod.namespace.canonicalLocalKey('https://www.example.com/wiki/Page/?render=fresh&utm_source=x'), 'https://example.com/wiki/Page');

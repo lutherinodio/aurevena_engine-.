@@ -196,7 +196,9 @@ function isTinyIconImg(tag, srcAbs, alt) {
 }
 
 function stripReferenceSups(html) {
-  return String(html || '').replace(/<sup\b[^>]*class="[^"]*\breference\b[^"]*"[^>]*>[\s\S]*?<\/sup>/gi, '');
+  return String(html || '')
+    .replace(/<sup\b[^>]*class="[^"]*\breference\b[^"]*"[^>]*>[\s\S]*?<\/sup>/gi, '')
+    .replace(/<sup\b[^>]*>\s*(?:<small\b[^>]*>\s*)?<span\b[^>]*\bexplain\b[^>]*>W<\/span>(?:\s*<\/small>)?\s*<\/sup>/gi, '');
 }
 
 function imgAttr(tag, name) {
@@ -409,6 +411,7 @@ export function htmlToMarkdown(html, baseUrl) {
   t = stripBalancedTagByMarker(t, /<span\b[^>]*style=["'][^"']*display\s*:\s*none[^"']*["'][^>]*>/gi, 'span');
   t = stripBalancedTagByMarker(t, /<div\b[^>]*style=["'][^"']*display\s*:\s*none[^"']*["'][^>]*>/gi, 'div');
   t = stripBalancedTagByMarker(t, /<span\b[^>]*class=["'][^"']*mw-cite-backlink[^"']*["'][^>]*>/gi, 'span');
+  t = stripBalancedTagByMarker(t, /<div\b[^>]*class=["'][^"']*\b(?:wikia-slideshow-toolbar|wikia-slideshow-prev-next)\b[^"']*["'][^>]*>/gi, 'div');
   t = stripReferenceSups(t);
   t = t.replace(/<math\b[\s\S]*?<\/math>/gi, (mathEl) => {
     let tex = '';
@@ -489,6 +492,11 @@ export function htmlToMarkdown(html, baseUrl) {
     const d = inlineMarkdown(dd, baseUrl);
     return d ? '\n: ' + d + '\n' : '\n';
   });
+  t = t.replace(/<figcaption[^>]*>([\s\S]*?)<\/figcaption>/gi, (_, cap) => {
+    const capMd = inlineMarkdown(cap, baseUrl);
+    const c = capMd ? wrapOuterItalic('Caption: ' + capMd) : '';
+    return c ? '\n' + c + '\n' : '\n';
+  });
   t = convertImagesInHtml(t, baseUrl);
   t = t.replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, q) => {
     return '\n> ' + inlineMarkdown(q, baseUrl).replace(/\n/g, '\n> ') + '\n';
@@ -515,9 +523,36 @@ export function htmlToMarkdown(html, baseUrl) {
     const lines = [];
     let n = 0;
     for (const item of items) {
-      n++;
-      const rendered = itemToMdLines(item).replace(/\n/g, tag === 'ol' ? '\n   ' : '\n  ');
-      lines.push((tag === 'ol' ? n + '. ' : '- ') + rendered);
+      const itemLines = itemToMdLines(item).split('\n').map(l => l.trim()).filter(Boolean);
+      const leadingImgs = [];
+      const leadingAlts = [];
+      while (itemLines.length > 0 && /^!\[([^\]]*)\]\([^)]+\)$/.test(itemLines[0])) {
+        const imgLine = itemLines.shift();
+        const altM = imgLine.match(/^!\[([^\]]*)\]/);
+        leadingImgs.push(imgLine);
+        if (altM && altM[1]) leadingAlts.push(collapseWhitespace(altM[1]).toLowerCase());
+      }
+      while (itemLines.length > 0 && leadingAlts.length > 0) {
+        const plainFirst = collapseWhitespace(
+          itemLines[0].replace(/^(?:[_*]Caption:\s*|Caption:\s*)|[*_]+/g, '')
+        ).toLowerCase();
+        if (plainFirst && leadingAlts.includes(plainFirst)) {
+          itemLines.shift();
+          continue;
+        }
+        break;
+      }
+      if (leadingImgs.length > 0) {
+        // Standalone images inside <li> (Fandom galleries/figures) must not be
+        // prefixed with "- " or "1. ", which breaks Markdown viewers into "!link".
+        lines.push('', leadingImgs.join('\n\n'), '');
+      }
+      if (itemLines.length > 0) {
+        n++;
+        const indent = tag === 'ol' ? '\n   ' : '\n  ';
+        const rest = itemLines.join('\n').replace(/\n/g, indent);
+        lines.push((tag === 'ol' ? n + '. ' : '- ') + rest);
+      }
     }
     return '\n' + lines.join('\n') + '\n';
   };
@@ -529,11 +564,6 @@ export function htmlToMarkdown(html, baseUrl) {
     t = t.replace(/<(ul|ol)\b[^>]*>((?:(?!<(?:ul|ol)\b)[\s\S])*?)<\/\1>/gi, (_, tag, inner) => renderList(tag.toLowerCase(), inner));
     listLoops++;
   }
-  t = t.replace(/<figcaption[^>]*>([\s\S]*?)<\/figcaption>/gi, (_, cap) => {
-    const capMd = inlineMarkdown(cap, baseUrl);
-    const c = capMd ? wrapOuterItalic('Caption: ' + capMd) : '';
-    return c ? '\n' + c + '\n' : '\n';
-  });
   t = t.replace(/<hr\b[^>]*>/gi, '\n---\n');
   t = t.replace(/<br\b[^>]*>/gi, '\n');
   t = t.replace(/<p\b[^>]*>([\s\S]*?)<\/p>/gi, (full, inner) => {
@@ -570,12 +600,13 @@ export function htmlToMarkdown(html, baseUrl) {
       continue;
     }
     if (prevImgAlt) {
-      const clean1 = collapseWhitespace(ln.replace(/^(?:[_*]Caption:\s*|Caption:\s*)|[_*]+$/g, ''));
+      const stripInline = (s) => collapseWhitespace(String(s || '').replace(/^(?:[_*]Caption:\s*|Caption:\s*)|[*_]+/g, ''));
+      const clean1 = stripInline(ln);
       if (clean1 === prevImgAlt) {
         prevImgAlt = '';
         continue;
       }
-      const nextClean = collapseWhitespace((rawLines[i + 1] || '').replace(/[_*]+$/g, ''));
+      const nextClean = stripInline(rawLines[i + 1] || '');
       if (nextClean && collapseWhitespace(clean1 + ' ' + nextClean) === prevImgAlt) {
         prevImgAlt = '';
         i++;
