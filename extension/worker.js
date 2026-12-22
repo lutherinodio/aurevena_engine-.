@@ -13,6 +13,7 @@ import {
   hostOf,
   normalizeUrl,
   readCappedResponseBody,
+  resolveGoogleNewsArticleUrl,
   serializeByHost,
   sleep
 } from './lib/net.js';
@@ -1345,6 +1346,13 @@ export async function toolCheckX(args) {
     try {
       await engineGap('google-news');
       mentions = await searchGoogleNews(normalizeQueryText(stripSearchOperators((searchBits.join(' ') || input) + ' (X OR Twitter)')), 5, true);
+      await Promise.all(mentions.map(async (m) => {
+        const resolved = await resolveGoogleNewsArticleUrl(m.url, 2000);
+        if (resolved) {
+          if (!m.publisher_url) m.publisher_url = resolved;
+          m.url = resolved;
+        }
+      }));
     } catch (e) {
       console.warn('search-engine: x news fallback failed: ' + (e && e.message ? e.message : String(e)));
     }
@@ -1641,7 +1649,7 @@ function applyClf(results, model, query) {
       r.flags.push('ml-suspect(' + best.cls + '@' + best.p.toFixed(2) + ')');
     } else if (model.ae) {
       const mse = aeMse(x, model.ae);
-      const thr = Math.max(model.ae.threshold || 0, 1.5);
+      const thr = Math.max((model.ae.threshold || 0) * 1.5, 12.0);
       if (mse > thr) {
         r.flags = r.flags || [];
         r.flags.push('ml-anomaly(mse=' + mse.toFixed(2) + ')');

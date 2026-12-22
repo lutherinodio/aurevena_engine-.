@@ -1762,6 +1762,12 @@ export function formatReadableSearch(out) {
     if (Array.isArray(r.flags) && r.flags.length > 0) tags.push('flags: `' + r.flags.join('`, `') + '`');
     lines.push('', (i + 1) + '. **[' + title + '](' + href + ')**' + (tags.length > 0 ? ' — ' + tags.join(' · ') : ''));
     if (r.snippet) lines.push('   ' + String(r.snippet).replace(/\s+/g, ' ').trim());
+    if (Array.isArray(r.sitelinks) && r.sitelinks.length > 0) {
+      const sl = r.sitelinks.slice(0, 4)
+        .filter(s => s && s.url)
+        .map(s => '[' + escTitle(s.title || s.url) + '](' + escHref(s.url) + ')');
+      if (sl.length > 0) lines.push('   - Links: ' + sl.join(' · '));
+    }
     if (r.content_error) lines.push('   - Extract error: `' + r.content_error + '`');
     if (r.content) {
       const cMeta = [];

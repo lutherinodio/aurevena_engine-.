@@ -1054,6 +1054,12 @@ export function officialDomainBoost(host, url) {
     }
     return 0.25;
   }
+  if (/\.(?:com|io|sh)$/i.test(reg) && regBase && !regBase.includes('-') && regBase.length <= 14 && url) {
+    try {
+      const p = new URL(String(url)).pathname;
+      if (/^\/(?:docs?|reference|manual|guides?|api)(?:\/|$)/i.test(p)) return 0.35;
+    } catch (e) { /* ignore */ }
+  }
   return 0;
 }
 
@@ -1239,8 +1245,20 @@ export function rankPrimaryResults(query, results, maxResults, options) {
       + (snipHasTemplate ? -0.60 : 0)
       + ((snipLowDiv || snipEchoesTitle) ? -0.20 : 0);
     const eligibleAuth = snippetHits >= Math.min(2, weighted.length) || (snippetHits >= 1 && titleCov > 0);
-    const authBoost = eligibleAuth && sig ? sig.authBoost : 0;
+    const brandAuthBonus = (eligibleAuth && sig && sig.authBoost > 0 && sig.queryHasHost) ? 0.55 : 0;
+    const authBoost = (eligibleAuth && sig ? sig.authBoost : 0) + brandAuthBonus;
     const freshBoost = recencyScore(r, nowMs, timeSensitive);
+    let freshnessMismatchPenalty = 0;
+    const reqFresh = options && options.freshness ? String(options.freshness) : '';
+    const freshWinDays = reqFresh === 'day' ? 2 : reqFresh === 'week' ? 9 : reqFresh === 'month' ? 35 : reqFresh === 'year' ? 380 : 0;
+    if (freshWinDays > 0 && r.date) {
+      const rMs = parseDateToMs(r.date);
+      if (Number.isFinite(rMs)) {
+        const ageDays = (nowMs - rMs) / 864e5;
+        if (ageDays > freshWinDays * 2) freshnessMismatchPenalty = -1.25;
+        else if (ageDays > freshWinDays) freshnessMismatchPenalty = -0.70;
+      }
+    }
     // Evidence-based demotions: hosts that recently yielded nothing when
     // actually fetched (login shells, bait pages) sink below unproven results.
     const hostDemoted = options && options.demotedHosts && options.demotedHosts.has
@@ -1281,7 +1299,7 @@ export function rankPrimaryResults(query, results, maxResults, options) {
         else if (/\/(?:issues|pull)\//i.test(sig.urlPath)) siteQuality -= 0.25;
       }
     }
-    const score = (2.2 / (1 + idx * 0.22)) + (titleCov * 0.40) + (bodyCov * 0.25) + (ctxCov * 0.45) + snipBonus + authBoost + freshBoost + siteQuality + templatePenalty + seoFarmPenalty + storefrontPenalty + slopPenalty + listingBaitPenalty + threatPenalty + staleYearPenalty + shellPenalty;
+    const score = (2.2 / (1 + idx * 0.22)) + (titleCov * 0.40) + (bodyCov * 0.25) + (ctxCov * 0.45) + snipBonus + authBoost + freshBoost + freshnessMismatchPenalty + siteQuality + templatePenalty + seoFarmPenalty + storefrontPenalty + slopPenalty + listingBaitPenalty + threatPenalty + staleYearPenalty + shellPenalty;
     scored.push({ r, idx, bodyHits, score });
   }
   const matchedCount = scored.filter(s => s.bodyHits > 0).length;
