@@ -521,7 +521,7 @@ export async function executeSearch(args, validatedQuery) {
     ...(explicitNpm ? [{ name: 'npm', kind: 'api', run: () => searchNpmRegistry(apiKwQuery, maxResults) }] : []),
     ...(explicitOpenAlex ? [{ name: 'openalex', kind: 'api', run: () => searchOpenAlex(apiKwQuery, maxResults, freshness) }] : []),
     ...(seSiteExplicit ? [seEntry] : []),
-    { name: 'ddg', kind: 'browser', run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness) },
+    { name: 'ddg', kind: 'browser', run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness, { rich: true }) },
     { name: 'europepmc', kind: 'api', run: () => searchEuropePmc(apiKwQuery, maxResults, freshness) },
     { name: 'hacker-news', kind: 'api', run: () => searchHackerNews(apiKwQuery, maxResults) },
     ...((explicitSe && !seSiteExplicit) ? [seEntry] : []),
@@ -540,11 +540,19 @@ export async function executeSearch(args, validatedQuery) {
     ? ['google-news']
     : [];
   let aiOverview = null;
+  let duckAssist = null;
+  let infobox = null;
+  let didYouMean = '';
   let peopleAlsoAsk = [];
   let relatedQueries = [];
   const collectExtras = (extras) => {
     if (!extras || typeof extras !== 'object') return;
     if (!aiOverview && extras.ai_overview) aiOverview = extras.ai_overview;
+    if (!duckAssist && extras.duck_assist) duckAssist = extras.duck_assist;
+    if (!infobox && extras.infobox) infobox = extras.infobox;
+    if (!didYouMean && typeof extras.did_you_mean === 'string' && extras.did_you_mean) {
+      didYouMean = extras.did_you_mean;
+    }
     if (peopleAlsoAsk.length === 0 && Array.isArray(extras.people_also_ask) && extras.people_also_ask.length > 0) {
       peopleAlsoAsk = extras.people_also_ask;
     }
@@ -882,6 +890,9 @@ export async function executeSearch(args, validatedQuery) {
   };
   if (siteMap) value.site_map = siteMap;
   if (aiOverview) value.ai_overview = aiOverview;
+  if (duckAssist) value.duck_assist = duckAssist;
+  if (infobox) value.infobox = infobox;
+  if (didYouMean) value.did_you_mean = didYouMean;
   if (peopleAlsoAsk.length > 0) value.people_also_ask = peopleAlsoAsk;
   if (relatedQueries.length > 0) value.related_queries = relatedQueries;
   if (context) value.context = context;

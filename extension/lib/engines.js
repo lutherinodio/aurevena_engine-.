@@ -143,6 +143,14 @@ export async function searchBrave(query, maxResults) {
   return results;
 }
 
+// Self-contained click helper for Full DuckDuckGo "More Results" pagination button.
+export function ddgClickMoreResults() {
+  const btn = document.querySelector('#more-results, [data-testid="more-results-btn"]');
+  if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') return false;
+  btn.click();
+  return true;
+}
+
 // Self-contained page-injected extractor for chrome.scripting.executeScript.
 export function ddgExtract(maxResults) {
   const decodeHref = (href) => {
@@ -152,6 +160,7 @@ export function ddgExtract(maxResults) {
       return uddg ? decodeURIComponent(uddg) : abs.href;
     } catch (e) { return href; }
   };
+  const isDdgInternal = (url) => /^https?:\/\/(?:[a-z0-9-]+\.)?duckduckgo\.com(?:\/|$)/i.test(String(url || ''));
   const isAdLink = (a, rawHref, url, title) => {
     if (a.closest('.result-sponsored, .result--ad, .badge--ad')) return true;
     const card = a.closest('.result');
@@ -163,23 +172,141 @@ export function ddgExtract(maxResults) {
     return false;
   };
   const leadDateRe = /^(\d+\s+(?:second|minute|hour|day|week|month|year)s?\s+ago|[A-Z][a-z]{2,8}\s+\d{1,2},\s+\d{4}|\d{1,2}\s+[A-Z][a-z]{2,8}\s+\d{4}|\d{4}-\d{2}-\d{2})\s*[·\-–—•]?\s*/i;
+  const ageRe = /^(?:\d+\s+(?:second|minute|hour|day|week|month|year)s?\s+ago|just now|yesterday|today|\d+[hdwmy])$/i;
   const results = [];
   const seen = new Set();
 
-  // Full DuckDuckGo SPA cards (https://duckduckgo.com/?q=...&ia=web)
+  // Related queries & spelling correction present on full DDG SPA (web & news)
+  const relatedQueries = [];
+  const seenRel = new Set();
+  for (const a of document.querySelectorAll('[data-testid="related-searches"] a, a[href*="origin=related"], .related-searches__item a')) {
+    const q = (a.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!q || q.length < 2 || q.length > 80 || seenRel.has(q.toLowerCase())) continue;
+    seenRel.add(q.toLowerCase());
+    relatedQueries.push(q);
+    if (relatedQueries.length >= 8) break;
+  }
+  const spellEl = document.querySelector('#did_you_mean, [data-testid="spelling-correction"], .msg--spelling');
+  const didYouMean = spellEl ? (spellEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 140) : '';
+
+  // DuckAssist / Instant Answer panel on full DDG SPA
+  let duckAssist = null;
+  const daEl = document.querySelector('[data-testid="duckassist-answer-content"], .zci-wrapper .zci__result, [data-testid="zci"]');
+  if (daEl) {
+    const sources = [];
+    const seenSrc = new Set();
+    const srcTitles = [];
+    for (const a of daEl.querySelectorAll('a[href]')) {
+      const url = decodeHref(a.getAttribute('href') || '');
+      if (!/^https?:\/\//i.test(url) || isDdgInternal(url) || seenSrc.has(url)) continue;
+      seenSrc.add(url);
+      const t = (a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      if (t) srcTitles.push(t);
+      sources.push({ title: t || url, url: url });
+      if (sources.length >= 8) break;
+    }
+    let summary = '';
+    const pNodes = daEl.querySelectorAll('p, li');
+    if (pNodes.length > 0) {
+      summary = Array.from(pNodes).map(n => (n.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+    } else {
+      summary = (daEl.innerText || daEl.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+    for (const st of srcTitles) {
+      const escaped = st.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      summary = summary.replace(new RegExp('\\s*' + escaped + '$'), '').trim();
+    }
+    if (summary.length >= 25 && summary.length <= 2400) {
+      duckAssist = { summary: summary, sources: sources };
+    }
+  }
+
+  // Knowledge Graph / About infobox panel on full DDG SPA
+  let infobox = null;
+  const aboutEl = document.querySelector('[data-testid="about-pole-redesign"], .module--about');
+  if (aboutEl) {
+    const absEl = aboutEl.querySelector('[data-testid="about-abstract"]');
+    let summary = absEl ? (absEl.innerText || absEl.textContent || '') : '';
+    if (!summary) {
+      const firstSec = aboutEl.querySelector('p, span');
+      summary = firstSec ? (firstSec.innerText || firstSec.textContent || '') : '';
+    }
+    summary = summary.replace(/\bAbout\b\s*/i, '').replace(/\bRead more on Wikipedia\b/gi, '').replace(/\s+/g, ' ').trim();
+    if (summary.length > 700) summary = summary.slice(0, 697).replace(/\s+\S*$/, '') + '…';
+    const links = [];
+    const seenInfoLinks = new Set();
+    for (const a of aboutEl.querySelectorAll('a[href]')) {
+      const url = decodeHref(a.getAttribute('href') || '');
+      if (!/^https?:\/\//i.test(url) || isDdgInternal(url) || seenInfoLinks.has(url)) continue;
+      const label = (a.textContent || '').replace(/\bRead more on\s+/i, '').replace(/\s+/g, ' ').trim();
+      if (!label || label.length > 60) continue;
+      seenInfoLinks.add(url);
+      links.push({ title: label, url: url });
+      if (links.length >= 6) break;
+    }
+    if (summary.length >= 30 || links.length > 0) {
+      infobox = { summary: summary, links: links };
+    }
+  }
+
+  // 1. Full DuckDuckGo News Vertical (https://duckduckgo.com/?q=...&iar=news&ia=news)
+  const newsVertical = document.querySelector('[data-testid="news-vertical"]');
+  if (newsVertical) {
+    for (const card of newsVertical.querySelectorAll('article, li')) {
+      if (card === newsVertical || card.getAttribute('data-testid') === 'news-vertical') continue;
+      if (card.tagName === 'LI' && card.querySelector('article')) continue;
+      const a = card.querySelector('a[href^="http"], a[href*="uddg="]');
+      if (!a) continue;
+      const rawHref = a.getAttribute('href') || '';
+      const url = decodeHref(rawHref);
+      if (!/^https?:\/\//i.test(url) || isDdgInternal(url) || seen.has(url)) continue;
+      if (isAdLink(a, rawHref, url, a.textContent || '')) continue;
+      const hEl = card.querySelector('h2, h3, [role="heading"]');
+      const title = (hEl ? hEl.textContent : a.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!title) continue;
+      seen.add(url);
+      let publisher = '';
+      let age = '';
+      for (const el of card.querySelectorAll('span, time')) {
+        if (hEl && hEl.contains(el)) continue;
+        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 80 || txt === title) continue;
+        if (!age && (el.tagName === 'TIME' || ageRe.test(txt))) { age = txt; continue; }
+        if (!publisher && txt.length <= 50 && !ageRe.test(txt)) publisher = txt;
+      }
+      const pEl = card.querySelector('p');
+      const desc = pEl ? (pEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
+      const snippet = [publisher, age, desc].filter(Boolean).join(' · ');
+      results.push({ title: title, url: url, snippet: snippet, age: age, publisher_url: url });
+      if (results.length >= maxResults) break;
+    }
+    if (results.length > 0) {
+      return {
+        pageTitle: String(document.title || ''),
+        results: results,
+        newsVertical: true,
+        relatedQueries: relatedQueries,
+        didYouMean: didYouMean
+      };
+    }
+  }
+
+  // 2. Full DuckDuckGo Web SPA cards (https://duckduckgo.com/?q=...&ia=web)
   let fullCards = document.querySelectorAll('article[data-testid="result"]');
   if (fullCards.length === 0) {
-    // DDG renames testids without notice; structural fallback keeps the
-    // richer full path alive instead of silently degrading to lite ranking
+    // DDG renames testids without notice; structural fallback matches direct
+    // SPA links (h2 a[href^="http"]) as well as uddg= redirect anchors
     const structural = [];
     for (const art of document.querySelectorAll('article')) {
-      if (art.querySelector('a[href*="uddg="]')) structural.push(art);
+      if (art.getAttribute('data-testid') === 'news-vertical' || art.getAttribute('data-nrn') === 'ad') continue;
+      if (art.querySelector('a[data-testid="result-title-a"], h2 a[href^="http"], a[href*="uddg="]')) structural.push(art);
     }
     if (structural.length > 0) {
       console.warn('search-engine: ddg full-page testids missing — structural card fallback engaged (' + structural.length + ' cards)');
       fullCards = structural;
     }
   }
+  const hasMoreResults = Boolean(document.querySelector('#more-results:not([disabled]), [data-testid="more-results-btn"]:not([disabled])'));
   if (fullCards.length > 0) {
     for (const card of fullCards) {
       if (card.getAttribute('data-nrn') === 'ad' || card.querySelector('[data-testid="ad-badge"]')) continue;
@@ -189,12 +316,21 @@ export function ddgExtract(maxResults) {
       const url = decodeHref(rawHref);
       const title = (a.textContent || '').replace(/\s+/g, ' ').trim();
       if (!/^https?:\/\//i.test(url) || !title || seen.has(url)) continue;
-      if (/^https?:\/\/(?:[a-z0-9-]+\.)?duckduckgo\.com\//i.test(url)) continue;
+      if (isDdgInternal(url)) continue;
       if (isAdLink(a, rawHref, url, title)) continue;
       seen.add(url);
-      const snEl = card.querySelector('[data-result="snippet"], [data-testid="result-snippet"], .result__snippet, .result-snippet');
+      let snEl = card.querySelector('[data-result="snippet"], [data-testid="result-snippet"], .result__snippet, .result-snippet');
       const tsEl = card.querySelector('[data-testid="result-date"], time');
       let snippet = snEl ? (snEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
+      if (!snippet) {
+        let bestText = '';
+        for (const cand of card.querySelectorAll('p, div > span')) {
+          if ((a && a.contains(cand)) || cand.closest('[data-testid="result-extras-url-link"]')) continue;
+          const t = (cand.textContent || '').replace(/\s+/g, ' ').trim();
+          if (t.length > bestText.length && t !== title && !/^https?:\/\//i.test(t) && !/^See more on /i.test(t)) bestText = t;
+        }
+        if (bestText.length >= 25) snippet = bestText;
+      }
       let age = tsEl ? (tsEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
       if (!age && snippet) {
         const m = snippet.match(leadDateRe);
@@ -203,20 +339,23 @@ export function ddgExtract(maxResults) {
           snippet = snippet.slice(m[0].length).trim();
         }
       }
-      // sitelinks: deep-link sub-entries rendered inside the same card — real
-      // content richer than a flat title+snippet line
+      // sitelinks: deep-link sub-entries rendered inside the same card
       const sitelinks = [];
-      const seenSub = new Set([url]);
+      const canonUrl = url.replace(/\/+$/, '');
+      const seenSub = new Set([canonUrl]);
       for (const sub of card.querySelectorAll('a[href]')) {
         if (sub === a || sitelinks.length >= 4) continue;
+        const subTid = sub.getAttribute('data-testid') || '';
+        if (subTid === 'result-extras-url-link' || subTid === 'result-extras-site-search-link') continue;
         const subHref = sub.getAttribute('href') || '';
         const subUrl = decodeHref(subHref);
-        if (!/^https?:\/\//i.test(subUrl) || seenSub.has(subUrl)) continue;
+        const subCanon = subUrl.replace(/\/+$/, '');
+        if (!/^https?:\/\//i.test(subUrl) || seenSub.has(subCanon)) continue;
         if (/duckduckgo\.com|ads-by-microsoft|y\.js/i.test(subUrl)) continue;
         if (isAdLink(sub, subHref, subUrl, sub.textContent || '')) continue;
         const label = (sub.textContent || '').replace(/\s+/g, ' ').trim();
-        if (label.length < 2 || label.length > 80) continue;
-        seenSub.add(subUrl);
+        if (label.length < 2 || label.length > 80 || /^See more on\s+/i.test(label)) continue;
+        seenSub.add(subCanon);
         sitelinks.push({ title: label, url: subUrl });
       }
       const entry = { title: title, url: url, snippet: snippet, age: age };
@@ -224,7 +363,15 @@ export function ddgExtract(maxResults) {
       results.push(entry);
       if (results.length >= maxResults) break;
     }
-    return { pageTitle: String(document.title || ''), results: results };
+    return {
+      pageTitle: String(document.title || ''),
+      results: results,
+      hasMoreResults: hasMoreResults,
+      duckAssist: duckAssist,
+      infobox: infobox,
+      relatedQueries: relatedQueries,
+      didYouMean: didYouMean
+    };
   }
 
   const anchorList = document.querySelectorAll('a.result-link').length
@@ -272,31 +419,71 @@ export function ddgExtract(maxResults) {
     results.push({ title: title, url: url, snippet: snippet, age: age });
     if (results.length >= maxResults) break;
   }
-  return { pageTitle: String(document.title || ''), results: results };
+  return {
+    pageTitle: String(document.title || ''),
+    results: results,
+    duckAssist: duckAssist,
+    infobox: infobox,
+    relatedQueries: relatedQueries,
+    didYouMean: didYouMean
+  };
 }
 
 const DDG_KL = { ru: 'ru-ru', ja: 'jp-jp', zh: 'cn-zh', ko: 'kr-kr', de: 'de-de', fr: 'fr-fr', es: 'es-es', pt: 'br-pt', it: 'it-it', nl: 'nl-nl', pl: 'pl-pl', tr: 'tr-tr', uk: 'ua-uk', ar: 'xa-ar' };
 const DDG_DF = { day: 'd', week: 'w', month: 'm', year: 'y' };
 const GNEWS_WHEN = { day: 'when:1d', week: 'when:7d', month: 'when:30d', year: 'when:1y' };
 
-async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, _useFull, _triedFallback, _deadline) {
+function sanitizeDdgRichExtras(payload) {
+  let cleanDuckAssist = null;
+  if (payload && payload.duckAssist && typeof payload.duckAssist.summary === 'string' && payload.duckAssist.summary.trim().length >= 25) {
+    const daSources = Array.isArray(payload.duckAssist.sources)
+      ? payload.duckAssist.sources
+        .filter(s => s && typeof s.url === 'string' && isHttpUrl(s.url))
+        .slice(0, 8)
+        .map(s => ({ title: cleanText(s.title || s.url), url: s.url }))
+      : [];
+    cleanDuckAssist = {
+      summary: cleanText(payload.duckAssist.summary).slice(0, 2400),
+      sources: daSources,
+      untrusted: true
+    };
+  }
+  let cleanInfobox = null;
+  if (payload && payload.infobox && (typeof payload.infobox.summary === 'string' || Array.isArray(payload.infobox.links))) {
+    const sum = cleanText(payload.infobox.summary || '').slice(0, 700);
+    const links = Array.isArray(payload.infobox.links)
+      ? payload.infobox.links
+        .filter(l => l && typeof l.url === 'string' && isHttpUrl(l.url))
+        .slice(0, 6)
+        .map(l => ({ title: cleanText(l.title || l.url), url: l.url }))
+      : [];
+    if (sum.length >= 25 || links.length > 0) {
+      cleanInfobox = { summary: sum, links: links, untrusted: true };
+    }
+  }
+  const cleanRel = payload && Array.isArray(payload.relatedQueries)
+    ? payload.relatedQueries.map(q => cleanText(q)).filter(Boolean).slice(0, 8)
+    : [];
+  const didYouMean = payload && typeof payload.didYouMean === 'string' ? cleanText(payload.didYouMean) : '';
+  return { cleanDuckAssist, cleanInfobox, cleanRel, didYouMean };
+}
+
+async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, _useFull, _triedFallback, _deadline, _opts) {
   if (typeof chrome.tabs === 'undefined' || typeof chrome.scripting === 'undefined') {
     throw new Error('ddg: tabs/scripting APIs unavailable');
   }
-  // one shared budget across the full→lite→widen→distilled retry chain:
-  // chained tabs each waiting their own full timeout queued head-of-line for
-  // tens of seconds under concurrency
+  // one shared budget across the full→lite→widen→distilled retry chain
   const deadline = _deadline || (Date.now() + 25000);
+  const newsVertical = Boolean(_opts && _opts.news && _useFull);
   const baseLang = lang ? String(lang).toLowerCase().split(/[-_]/)[0] : '';
-  // Without kl, DDG geo-serves by IP — English queries on non-English IPs come
-  // back language-polluted (ja results for en queries). Pin us-en for en;
-  // other locales map via DDG_KL.
+  // Without kl, DDG geo-serves by IP — pin us-en for en; map others via DDG_KL.
   const kl = baseLang && DDG_KL[baseLang] ? '&kl=' + DDG_KL[baseLang] : (baseLang === 'en' ? '&kl=us-en' : '');
   const dfCode = freshness && DDG_DF[freshness] ? DDG_DF[freshness] : '';
   const df = dfCode ? '&df=' + dfCode : '';
   const url = (_useFull ? 'https://duckduckgo.com/?q=' : 'https://lite.duckduckgo.com/lite/?q=')
-    + encodeURIComponent(query) + kl + df + (_useFull ? '&ia=web' : '');
+    + encodeURIComponent(query) + kl + df + (_useFull ? (newsVertical ? '&iar=news&ia=news' : '&ia=web') : '');
   const tab = await chrome.tabs.create({ url: url, active: false });
+  let shouldRetryWebFull = false;
   let shouldRetryLite = false;
   let shouldRetryCompact = '';
   let shouldWidenFreshness = false;
@@ -307,7 +494,7 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
       try { info = await chrome.tabs.get(tab.id); } catch (e) { info = null; break; }
       if (info && info.status === 'complete') break;
     }
-    await sleep(_useFull ? 350 : 250);
+    await sleep(_useFull ? 400 : 250);
     if (!info) throw new Error('ddg: tab vanished before load');
     const extractOnce = async () => {
       const inj = await chrome.scripting.executeScript({
@@ -320,7 +507,7 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
     let payload = await extractOnce();
     let list = payload && Array.isArray(payload.results) ? payload.results : [];
     let pt = (payload && payload.pageTitle) || info.title || 'unknown';
-    const maxPolls = _useFull ? 6 : 1;
+    const maxPolls = _useFull ? 8 : 1;
     for (let p = 0; p < maxPolls && list.length === 0 && !/anomaly|captcha|robot|just a moment/i.test(pt); p++) {
       if (!_useFull && pt.trim() !== 'DuckDuckGo') break;
       await sleep(_useFull ? 400 : 600);
@@ -328,11 +515,37 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
       list = payload && Array.isArray(payload.results) ? payload.results : [];
       pt = (payload && payload.pageTitle) || info.title || 'unknown';
     }
+    // Load page 2 inside the already-open Full DDG tab when deep pools (>10) are requested.
+    if (_useFull && !newsVertical && list.length > 0 && list.length < Math.min(maxResults, 22)
+        && payload && payload.hasMoreResults && Date.now() < deadline - 4500) {
+      try {
+        const clickedInj = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: ddgClickMoreResults,
+          args: []
+        });
+        if (clickedInj && clickedInj[0] && clickedInj[0].result === true) {
+          const prevCount = list.length;
+          for (let mp = 0; mp < 6 && Date.now() < deadline - 2500; mp++) {
+            await sleep(400);
+            const expanded = await extractOnce();
+            const expList = expanded && Array.isArray(expanded.results) ? expanded.results : [];
+            if (expList.length > prevCount) {
+              payload = expanded;
+              list = expList;
+              break;
+            }
+          }
+        }
+      } catch (e) { /* keep page-1 results */ }
+    }
     if (list.length === 0) {
       if (/anomaly|captcha|robot|just a moment/i.test(pt)) {
         throw new Error('ddg: anti-bot challenge (' + pt + ') — cannot be bypassed');
       }
-      if (_useFull && !_triedFallback) {
+      if (newsVertical && _useFull) {
+        shouldRetryWebFull = true;
+      } else if (_useFull && !_triedFallback) {
         shouldRetryLite = true;
       } else if (dfCode) {
         shouldWidenFreshness = true;
@@ -342,15 +555,25 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
           shouldRetryCompact = compact;
         }
       }
-      if (!shouldRetryLite && !shouldWidenFreshness && !shouldRetryCompact) {
+      if (!shouldRetryWebFull && !shouldRetryLite && !shouldWidenFreshness && !shouldRetryCompact) {
         throw new Error('ddg: no results (page: ' + pt + ')');
       }
     }
-    if (!shouldRetryLite && !shouldWidenFreshness && !shouldRetryCompact) {
+    if (!shouldRetryWebFull && !shouldRetryLite && !shouldWidenFreshness && !shouldRetryCompact) {
       const deduped = [];
       const seenUrls = new Set();
       for (const item of list) {
         if (pushResult(deduped, seenUrls, item, maxResults)) break;
+      }
+      if (_opts && _opts.rich) {
+        const { cleanDuckAssist, cleanInfobox, cleanRel, didYouMean } = sanitizeDdgRichExtras(payload);
+        return {
+          results: deduped,
+          duck_assist: cleanDuckAssist,
+          infobox: cleanInfobox,
+          related_queries: cleanRel,
+          did_you_mean: didYouMean
+        };
       }
       return deduped;
     }
@@ -360,20 +583,25 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
   if (Date.now() > deadline - 3000) {
     throw new Error('ddg: retry budget exhausted before any retry chain could run');
   }
+  if (shouldRetryWebFull) {
+    await engineGap('ddg');
+    const webOpts = Object.assign({}, _opts || {}, { news: false });
+    return _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, true, _triedFallback, deadline, webOpts);
+  }
   if (shouldRetryLite) {
     await engineGap('ddg');
-    return _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, false, true, deadline);
+    return _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, false, true, deadline, _opts);
   }
   if (shouldWidenFreshness) {
     await engineGap('ddg');
-    return _searchDdgTab(query, maxResults, lang, _isDistilledRetry, '', true, false, deadline);
+    return _searchDdgTab(query, maxResults, lang, _isDistilledRetry, '', true, false, deadline, _opts);
   }
   await engineGap('ddg');
-  return _searchDdgTab(shouldRetryCompact, maxResults, lang, true, '', true, false, deadline);
+  return _searchDdgTab(shouldRetryCompact, maxResults, lang, true, '', true, false, deadline, _opts);
 }
 
-export function searchDuckDuckGoBrowser(query, maxResults, lang, _isDistilledRetry, freshness) {
-  return serializeByHost('duckduckgo.com', () => _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, true, false), 0);
+export function searchDuckDuckGoBrowser(query, maxResults, lang, _isDistilledRetry, freshness, opts) {
+  return serializeByHost('duckduckgo.com', () => _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, true, false, undefined, opts), 0);
 }
 
 // Self-contained page-injected extractor for Google Search tabs (organic results,
@@ -1286,7 +1514,7 @@ export async function searchNewsChain(query, maxResults, lang, engFilter, merge,
 
   const poolSize = Math.min(18, Math.max(maxResults * 2, 14));
   for (const entry of [
-    { name: 'ddg', primary: true, run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness) },
+    { name: 'ddg', primary: true, run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness, { news: true }) },
     { name: 'wikipedia', primary: false, run: () => searchWikipedia(query, maxResults, lang) }
   ]) {
     if (engFilter && !engFilter.allowed.includes(entry.name)) continue;

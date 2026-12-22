@@ -10,6 +10,9 @@ const storageData = {};
 let messageHandler = null;
 let ghRepo403 = false;
 let oa429 = false;
+let ddgTabSeq = 100;
+const ddgTabs = {};
+const ddgExpanded = {};
 
 const sandbox = {
   console, setTimeout, clearTimeout, setInterval, clearInterval,
@@ -199,7 +202,84 @@ const sandbox = {
         }
       }
     },
-    tabs: { query: async () => [], create: async () => { throw new Error('no tab'); }, remove: async () => {} },
+    tabs: {
+      query: async () => [],
+      create: async ({ url }) => {
+        const s = String(url);
+        if (s.includes('Albert%20Einstein') || s.includes('Anthropic%20Claude')) {
+          const id = ++ddgTabSeq;
+          ddgTabs[id] = s;
+          return { id, status: 'complete', url: s, title: 'DuckDuckGo' };
+        }
+        throw new Error('no tab');
+      },
+      get: async (id) => (ddgTabs[id] ? { id, status: 'complete', url: ddgTabs[id], title: 'DuckDuckGo' } : null),
+      remove: async (id) => { delete ddgTabs[id]; delete ddgExpanded[id]; }
+    },
+    scripting: {
+      executeScript: async ({ target, func }) => {
+        const id = target && target.tabId;
+        const tabUrl = ddgTabs[id] || '';
+        const fnName = func && func.name ? func.name : '';
+        if (fnName === 'ddgClickMoreResults') {
+          ddgExpanded[id] = true;
+          return [{ result: true }];
+        }
+        if (tabUrl.includes('iar=news')) {
+          return [{
+            result: {
+              pageTitle: 'claude news at DuckDuckGo',
+              newsVertical: true,
+              results: [
+                { title: 'Anthropic announces Claude update for developers', url: 'https://news.example.org/claude-update', snippet: 'TechNews · 2 hours ago', age: '2 hours ago', publisher_url: 'https://news.example.org/claude-update' },
+                { title: 'Claude API pricing and benchmarks comparison', url: 'https://daily.example.org/claude-bench', snippet: 'DevDaily · 4 hours ago', age: '4 hours ago', publisher_url: 'https://daily.example.org/claude-bench' },
+                { title: 'Anthropic Claude multi-agent workflows adopted across coding tools', url: 'https://code.example.org/agents', snippet: 'CodePress · 6 hours ago', age: '6 hours ago', publisher_url: 'https://code.example.org/agents' }
+              ]
+            }
+          }];
+        }
+        if (tabUrl.includes('duckduckgo.com')) {
+          const topics = [
+            'General Relativity', 'Photoelectric Effect', 'Special Relativity', 'Brownian Motion', 'Mass Energy Equivalence',
+            'Bose Condensate Statistics', 'Quantum Entanglement', 'Unified Field Theory', 'Cosmological Constant', 'Gravitational Waves',
+            'Nobel Lecture 1921', 'Princeton Institute Letters', 'Zurich Polytechnic Notebooks', 'Solvay Conference Debates',
+            'Annus Mirabilis Papers', 'Mercury Perihelion Precession', 'Lorentz Covariance Proofs', 'Spacetime Curvature Tensor',
+            'Stimulated Emission Lasers', 'Specific Heat Solid Models'
+          ];
+          const base = topics.slice(0, 10).map((topic, idx) => ({
+            title: `${topic} — Albert Einstein`,
+            url: `https://physics${idx + 1}.example.org/einstein/${topic.toLowerCase().replace(/\s+/g, '-')}`,
+            snippet: `Detailed physics treatise on ${topic}, Albert Einstein, relativity, and theory.`,
+            sitelinks: idx === 0 ? [{ title: 'Biography', url: 'https://physics1.example.org/einstein/bio' }] : []
+          }));
+          const extra = ddgExpanded[id]
+            ? topics.slice(10).map((topic, idx) => ({
+              title: `${topic} Historical Monograph`,
+              url: `https://physics${idx + 11}.example.org/einstein/${topic.toLowerCase().replace(/\s+/g, '-')}`,
+              snippet: `Expanded archival monograph covering ${topic}, Albert Einstein, relativity, and physics theory.`
+            }))
+            : [];
+          return [{
+            result: {
+              pageTitle: 'Albert Einstein at DuckDuckGo',
+              hasMoreResults: true,
+              results: base.concat(extra),
+              duckAssist: {
+                summary: 'Albert Einstein was a theoretical physicist known for relativity and the photoelectric effect.',
+                sources: [{ title: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Albert_Einstein' }]
+              },
+              infobox: {
+                summary: 'German-born theoretical physicist who developed the theory of relativity.',
+                links: [{ title: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Albert_Einstein' }]
+              },
+              relatedQueries: ['albert einstein biography', 'albert einstein equations'],
+              didYouMean: 'Including results for albert einstein'
+            }
+          }];
+        }
+        return [{ result: null }];
+      }
+    },
     antigem: { readFile: async () => { throw new Error('ENOENT'); } }
   }
 };
@@ -317,5 +397,22 @@ assert.ok(mdOut.includes('**Term A**') && mdOut.includes(': Definition A'), 'dl/
 assert.equal(corpusMod.namespace.canonicalLocalKey('https://www.example.com/wiki/Page/?render=fresh&utm_source=x'), 'https://example.com/wiki/Page');
 const cleanedSnip = corpusMod.namespace.formatLocalSnippet('## Heading\n\n![Logo](https://cdn.example/a.png)\nRead [the docs](https://example.com/a) closely.');
 assert.equal(cleanedSnip, 'Heading Read the docs closely.');
+
+// 7. Full DuckDuckGo SPA features: rich extras (duck_assist, infobox, related_queries, did_you_mean),
+//    #more-results in-tab pagination for max_results > 10, and Full DDG News vertical (iar=news)
+const ddgRich = await callTool('scout', { query: 'Albert Einstein relativity physics theory', max_results: 15 });
+assert.equal(ddgRich.engine, 'ddg');
+assert.equal(ddgRich.results.length, 15, 'clicks #more-results inside same full DDG tab to satisfy max_results=15');
+assert.ok(ddgRich.duck_assist && ddgRich.duck_assist.untrusted === true && ddgRich.duck_assist.summary.includes('theoretical physicist'));
+assert.ok(ddgRich.infobox && ddgRich.infobox.links[0].url === 'https://en.wikipedia.org/wiki/Albert_Einstein');
+assert.deepEqual(ddgRich.related_queries, ['albert einstein biography', 'albert einstein equations']);
+assert.equal(ddgRich.did_you_mean, 'Including results for albert einstein');
+
+const ddgNews = await callTool('scout', { query: 'Anthropic Claude developer news update', news: true, engines: ['ddg'], freshness: 'day' });
+assert.equal(ddgNews.news, true);
+assert.equal(ddgNews.engine, 'ddg');
+assert.equal(ddgNews.results.length, 3);
+assert.equal(ddgNews.results[0].url, 'https://news.example.org/claude-update');
+assert.equal(Object.keys(ddgTabs).length, 0, 'all DDG tabs closed after searches');
 
 console.log('ALL_AGENTIC_CAPABILITIES_TESTS_PASSED');
