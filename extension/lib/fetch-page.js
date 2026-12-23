@@ -869,8 +869,16 @@ export function detectBotGate(resp, body) {
     }
     return '';
   };
-  if (/challenge/i.test(h('cf-mitigated')) || /challenges\.cloudflare\.com\/turnstile|\/cdn-cgi\/challenge-platform/i.test(body)) {
+  const status = resp && Number.isFinite(resp.status) ? resp.status : 0;
+  if (/challenge/i.test(h('cf-mitigated')) || /\/cdn-cgi\/challenge-platform/i.test(body)) {
     return 'Cloudflare Turnstile/JS challenge';
+  }
+  if (/challenges\.cloudflare\.com\/turnstile/i.test(body)) {
+    const isInterstitial = status !== 200
+      || /<title[^>]*>\s*(?:Just a moment|Attention Required|Verify you are human)/i.test(body)
+      || /Enable JavaScript and cookies to continue|Checking if the site connection is secure/i.test(body)
+      || body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().length < 1500;
+    if (isInterstitial) return 'Cloudflare Turnstile/JS challenge';
   }
   if (h('x-datadome') || /geo\.captcha-delivery\.com|datadome\.co/i.test(body)) {
     return 'DataDome anti-bot gate';

@@ -4,6 +4,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { webcrypto } from 'node:crypto';
+import { detectBotGate } from '../extension/lib/fetch-page.js';
 
 const extDir = process.env.SE_EXT_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../extension');
 const storageData = {};
@@ -232,5 +233,10 @@ assert.ok(fullSaved.includes('- [Pod 567](https://nier.fandom.com/wiki/Pod_567)'
 assert.ok(fullSaved.includes('[`while`](https://nier.fandom.com/wiki/While)'), 'code-wrapped link formatted properly');
 assert.ok(fullSaved.includes('| Scanner | Recon unit |') && !fullSaved.includes('| | |'), 'table cell flattened and empty rows/20px icon stripped');
 assert.ok(!fullSaved.includes('```svg') && !fullSaved.includes('¶'), 'UI octicon SVG and headerlink pilcrow stripped');
+
+// detectBotGate: real Turnstile interstitial blocked; full HTTP 200 article with subscribe Turnstile widget allowed
+assert.equal(detectBotGate({ status: 403, headers: {} }, '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script><title>Just a moment...</title>'), 'Cloudflare Turnstile/JS challenge');
+assert.equal(detectBotGate({ status: 200, headers: { 'cf-mitigated': 'challenge' } }, '<article>' + 'x '.repeat(1200) + '</article>'), 'Cloudflare Turnstile/JS challenge');
+assert.equal(detectBotGate({ status: 200, headers: {} }, '<article>' + 'GLM-4.5 benchmark analysis and open weights evaluation. '.repeat(45) + '</article><script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>'), '');
 
 console.log('ALL_FETCH_IMPROVEMENT_TESTS_PASSED');
