@@ -472,19 +472,18 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
   if (typeof chrome.tabs === 'undefined' || typeof chrome.scripting === 'undefined') {
     throw new Error('ddg: tabs/scripting APIs unavailable');
   }
-  // one shared budget across the full→lite→widen→distilled retry chain
+  // one shared budget across the web→widen→distilled retry chain
   const deadline = _deadline || (Date.now() + 25000);
-  const newsVertical = Boolean(_opts && _opts.news && _useFull);
+  const newsVertical = Boolean(_opts && _opts.news);
   const baseLang = lang ? String(lang).toLowerCase().split(/[-_]/)[0] : '';
   // Without kl, DDG geo-serves by IP — pin us-en for en; map others via DDG_KL.
   const kl = baseLang && DDG_KL[baseLang] ? '&kl=' + DDG_KL[baseLang] : (baseLang === 'en' ? '&kl=us-en' : '');
   const dfCode = freshness && DDG_DF[freshness] ? DDG_DF[freshness] : '';
   const df = dfCode ? '&df=' + dfCode : '';
-  const url = (_useFull ? 'https://duckduckgo.com/?q=' : 'https://lite.duckduckgo.com/lite/?q=')
-    + encodeURIComponent(query) + kl + df + (_useFull ? (newsVertical ? '&iar=news&ia=news' : '&ia=web') : '');
+  const url = 'https://duckduckgo.com/?q='
+    + encodeURIComponent(query) + kl + df + (newsVertical ? '&iar=news&ia=news' : '&ia=web');
   const tab = await chrome.tabs.create({ url: url, active: false });
   let shouldRetryWebFull = false;
-  let shouldRetryLite = false;
   let shouldRetryCompact = '';
   let shouldWidenFreshness = false;
   try {
@@ -494,7 +493,7 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
       try { info = await chrome.tabs.get(tab.id); } catch (e) { info = null; break; }
       if (info && info.status === 'complete') break;
     }
-    await sleep(_useFull ? 150 : 100);
+    await sleep(150);
     if (!info) throw new Error('ddg: tab vanished before load');
     const extractOnce = async () => {
       const extractCap = Math.min(60, Math.max(1, Number((_opts && _opts.page) || 1)) * maxResults);
@@ -550,10 +549,8 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
       if (/anomaly|captcha|robot|just a moment/i.test(pt)) {
         throw new Error('ddg: anti-bot challenge (' + pt + ') — cannot be bypassed');
       }
-      if (newsVertical && _useFull) {
+      if (newsVertical) {
         shouldRetryWebFull = true;
-      } else if (_useFull && !_triedFallback) {
-        shouldRetryLite = true;
       } else if (dfCode) {
         shouldWidenFreshness = true;
       } else if (!_isDistilledRetry) {
@@ -562,11 +559,11 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
           shouldRetryCompact = compact;
         }
       }
-      if (!shouldRetryWebFull && !shouldRetryLite && !shouldWidenFreshness && !shouldRetryCompact) {
+      if (!shouldRetryWebFull && !shouldWidenFreshness && !shouldRetryCompact) {
         throw new Error('ddg: no results (page: ' + pt + ')');
       }
     }
-    if (!shouldRetryWebFull && !shouldRetryLite && !shouldWidenFreshness && !shouldRetryCompact) {
+    if (!shouldRetryWebFull && !shouldWidenFreshness && !shouldRetryCompact) {
       const deduped = [];
       const seenUrls = new Set();
       for (const item of list) {
@@ -595,10 +592,6 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
     await engineGap('ddg');
     const webOpts = Object.assign({}, _opts || {}, { news: false });
     return _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, true, _triedFallback, deadline, webOpts);
-  }
-  if (shouldRetryLite) {
-    await engineGap('ddg');
-    return _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, false, true, deadline, _opts);
   }
   if (shouldWidenFreshness) {
     await engineGap('ddg');

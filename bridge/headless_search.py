@@ -152,7 +152,7 @@ def _decode_ddg_href(href):
 
 
 class _DDGHtmlParser(HTMLParser):
-    """Extract results from html.duckduckgo.com/html/ or lite.duckduckgo.com/lite/."""
+    """Extract results from html.duckduckgo.com/html/."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -255,18 +255,16 @@ def search_duckduckgo(query, max_results=10, freshness=None, news=False):
     if news:
         params["iar"] = "news"
     qs = urllib.parse.urlencode(params)
-    for base in ("https://html.duckduckgo.com/html/?", "https://lite.duckduckgo.com/lite/?"):
-        try:
-            _, status, _, body = _fetch_text(base + qs, timeout=12)
-            if status == 200:
-                hits = parse_ddg_html(body, max_results=max_results)
-                if hits:
-                    return hits, None
-        except Exception as e:
-            last_err = str(e)
-            continue
-        last_err = f"duckduckgo HTTP {status}"
-    return [], last_err
+    url = "https://html.duckduckgo.com/html/?" + qs
+    try:
+        _, status, _, body = _fetch_text(url, timeout=12)
+        if status == 200:
+            hits = parse_ddg_html(body, max_results=max_results)
+            if hits:
+                return hits, None
+        return [], f"duckduckgo HTTP {status}"
+    except Exception as e:
+        return [], str(e)
 
 
 def search_anysearch(query, max_results=10):

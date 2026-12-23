@@ -9,7 +9,7 @@ export const PAGE_CACHE_MAX_CHARS = 500000;
 export const CACHE_MAX_ENTRIES = 40;
 // Same-engine spacing only: repeat hits on one engine wait this long, while
 // different engines (and the parallel API fan-out in merge mode) never wait.
-// 1.5s keeps repeat DDG tab navigations from hammering lite.duckduckgo.com
+// 1.5s keeps repeat DDG tab navigations from hammering duckduckgo.com
 // without the 5s tax that made every sequential search crawl.
 export const ENGINE_GAP_MS = 1500;
 export const RRF_K = 60;
