@@ -159,11 +159,88 @@ function rrfMerge(lists, limit) {
     .map(function (u) { return byUrl[u]; });
 }
 
+async function searchAnySearch(query, limit) {
+  var resp = await fetch('https://api.anysearch.com/v1/search', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query: query, max_results: limit, format: 'json' })
+  });
+  if (!resp.ok) throw new Error('AnySearch HTTP ' + resp.status);
+  var payload = await resp.json();
+  if (payload.code !== undefined && payload.code !== 0) {
+    throw new Error(payload.message || 'AnySearch API error');
+  }
+  var rows = (payload.data && payload.data.results) || payload.results || [];
+  return rows.map(function (r) {
+    return {
+      title: r.title || r.url,
+      url: r.url,
+      snippet: String(r.snippet || r.content || '').slice(0, 300),
+      engine: 'anysearch'
+    };
+  }).filter(function (x) { return !!x.url; });
+}
+
+var FILLER_SET = {
+  a: 1, an: 1, and: 1, are: 1, as: 1, at: 1, be: 1, by: 1, can: 1, do: 1, for: 1,
+  from: 1, give: 1, help: 1, how: 1, i: 1, in: 1, is: 1, it: 1, me: 1, my: 1, of: 1,
+  on: 1, or: 1, please: 1, search: 1, show: 1, tell: 1, that: 1, the: 1, this: 1,
+  to: 1, what: 1, when: 1, where: 1, which: 1, who: 1, why: 1, with: 1, you: 1, your: 1
+};
+
+function validateScoutQuery(raw) {
+  var q = String(raw || '').trim();
+  if (/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/.test(q)) {
+    throw new Error('query rejected [anomaly:invisible-chars]: invisible characters detected');
+  }
+  if (q.length < 2 || q.length > 400) {
+    throw new Error('query rejected [anomaly:under-specified]: query must be 2-400 characters');
+  }
+  if (/^https?:\/\/\S+$/i.test(q)) {
+    throw new Error('query rejected [anomaly:raw-url]: pass URLs to read, not scout');
+  }
+  if (/^@[A-Za-z0-9_]{1,30}$/.test(q)) {
+    throw new Error('query rejected [anomaly:under-specified]: bare @handle is not a search query');
+  }
+  if (/```|<\|im_start\|>|<\|endoftext\|>|\[INST\]|<\/?system>/i.test(q)) {
+    throw new Error('query rejected [anomaly:symbol-noise]: prompt delimiters are not valid search queries');
+  }
+  if (/(.)\1{5,}/.test(q)) {
+    throw new Error('query rejected [anomaly:repeat-run]: repeated character pattern detected');
+  }
+  var hasSite = /(?:^|\s)site:[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:\s|$)/i.test(q);
+  var withoutOps = q.replace(/(?:^|\s)site:[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:\s|$)/ig, ' ').trim();
+  var words = withoutOps.toLowerCase().match(/[a-z0-9_+#.-]+/g) || [];
+  var alnumLen = withoutOps.replace(/[^a-z0-9]/ig, '').length;
+  var cjkMatches = withoutOps.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || [];
+  if (cjkMatches.length >= 3) {
+    if (cjkMatches.length < (hasSite ? 4 : 8)) {
+      throw new Error('query rejected [anomaly:sparse-cjk]: expand short CJK query');
+    }
+    return q;
+  }
+  var substantive = [];
+  var seen = {};
+  for (var i = 0; i < words.length; i++) {
+    if (!FILLER_SET[words[i]] && !seen[words[i]]) {
+      seen[words[i]] = 1;
+      substantive.push(words[i]);
+    }
+  }
+  if (!substantive.length) {
+    throw new Error('query rejected [anomaly:under-specified]: no substantive search terms');
+  }
+  if (substantive.length === 1 && alnumLen < (hasSite ? 3 : 7)) {
+    throw new Error('query rejected [anomaly:under-specified]: single-word query must be >=7 chars or include context/site:');
+  }
+  return q;
+}
+
 async function standaloneScout(args) {
-  var query = String(args.query || '').trim();
-  if (query.length < 2) return { ok: false, error: 'query must be at least 2 characters' };
+  var query = validateScoutQuery(args.query);
   var limit = Math.max(1, Math.min(Number(args.max_results) || 10, 20));
   var engineMap = {
+    anysearch: function () { return searchAnySearch(query, limit); },
     wikipedia: function () { return searchWikipedia(query, limit, args.lang); },
     github: function () { return searchGithub(query, limit); },
     npm: function () { return searchNpm(query, limit); },
@@ -173,7 +250,7 @@ async function standaloneScout(args) {
   };
   var requested = Array.isArray(args.engines) && args.engines.length
     ? args.engines.filter(function (e) { return !!engineMap[e]; })
-    : ['wikipedia', 'hacker-news', 'openalex'];
+    : ['anysearch', 'wikipedia', 'hacker-news'];
 
   var settled = await Promise.all(requested.map(function (name) {
     return engineMap[name]().then(
@@ -263,8 +340,15 @@ window.cuplivoTool = async function (name, args) {
       var bridgeText = await callBridgeMcp(cfg, name, args);
       return { ok: true, mode: 'se-bridge', text: bridgeText };
     } catch (e) {
+      if (/\[anomaly:|invalid argument:/i.test(String(e && e.message))) {
+        return { ok: false, error: String(e.message) };
+      }
       // Fall back to standalone public APIs if bridge is offline
     }
   }
-  return name === 'scout' ? standaloneScout(args) : standaloneRead(args);
+  try {
+    return name === 'scout' ? await standaloneScout(args) : await standaloneRead(args);
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
 };

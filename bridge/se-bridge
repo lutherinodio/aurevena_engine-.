@@ -336,7 +336,7 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
             raise
 
 
-def ssrf_safe_fetch(url, timeout=25, max_bytes=MAX_PDF_BYTES, headers=None):
+def ssrf_safe_fetch(url, timeout=25, max_bytes=MAX_PDF_BYTES, headers=None, method="GET", body=None):
     current = str(url or "")
     req_headers = {"User-Agent": UA}
     if headers:
@@ -350,7 +350,10 @@ def ssrf_safe_fetch(url, timeout=25, max_bytes=MAX_PDF_BYTES, headers=None):
             else _PinnedHTTPConnection(host, port, pinned_ip, pinned_family, timeout=timeout)
         )
         try:
-            conn.request("GET", target, headers=dict(req_headers))
+            if body is not None:
+                conn.request(method, target, body=body, headers=dict(req_headers))
+            else:
+                conn.request(method, target, headers=dict(req_headers))
             resp = conn.getresponse()
             hdrs = dict(resp.getheaders())
             if resp.status in (301, 302, 303, 307, 308):

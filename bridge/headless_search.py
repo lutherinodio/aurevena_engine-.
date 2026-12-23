@@ -24,6 +24,55 @@ YOUTUBE_RE = re.compile(
     r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([A-Za-z0-9_-]{11})"
 )
 URL_ONLY_RE = re.compile(r"^https?://\S+$", re.I)
+AT_HANDLE_RE = re.compile(r"^@[A-Za-z0-9_]{1,30}$")
+DELIMITER_RE = re.compile(r"```|<\|im_start\|>|<\|endoftext\|>|\[INST\]|</?system>", re.I)
+INVISIBLE_RE = re.compile(r"[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]")
+REPEAT_RUN_RE = re.compile(r"(.)\1{5,}")
+SITE_OP_RE = re.compile(r"(?:^|\s)site:([A-Za-z0-9.-]+\.[A-Za-z]{2,})(?:\s|$)", re.I)
+FILLER_WORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "for", "from",
+    "give", "help", "how", "i", "in", "is", "it", "me", "my", "of", "on", "or",
+    "please", "search", "show", "tell", "that", "the", "this", "to", "what", "when",
+    "where", "which", "who", "why", "with", "you", "your",
+})
+
+
+def validate_scout_query(query):
+    """Reject empty, raw-URL, @handle, injection, and under-specified queries."""
+    q = str(query or "").strip()
+    if INVISIBLE_RE.search(q):
+        raise ValueError("query rejected [anomaly:invisible-chars]: zero-width or invisible characters detected")
+    if len(q) < 2 or len(q) > 400:
+        raise ValueError("query rejected [anomaly:under-specified]: query must be 2-400 characters")
+    if URL_ONLY_RE.match(q):
+        raise ValueError("query rejected [anomaly:raw-url]: pass URLs to read, not scout")
+    if AT_HANDLE_RE.match(q):
+        raise ValueError("query rejected [anomaly:under-specified]: pass @handles to pulse, not scout")
+    if DELIMITER_RE.search(q):
+        raise ValueError("query rejected [anomaly:symbol-noise]: prompt delimiters are not valid search queries")
+    if REPEAT_RUN_RE.search(q):
+        raise ValueError("query rejected [anomaly:repeat-run]: repeated character pattern detected")
+
+    has_site = bool(SITE_OP_RE.search(q))
+    without_ops = SITE_OP_RE.sub(" ", q).strip()
+    words = [w.lower() for w in re.findall(r"[A-Za-z0-9_+#.-]+", without_ops)]
+    alnum_len = len(re.sub(r"[^A-Za-z0-9]", "", without_ops))
+    cjk_count = len(re.findall(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]", without_ops))
+    if cjk_count >= 3:
+        if cjk_count < (4 if has_site else 8):
+            raise ValueError("query rejected [anomaly:sparse-cjk]: expand short CJK query")
+        return q
+    substantive = [w for w in set(words) if w not in FILLER_WORDS]
+    if not substantive:
+        raise ValueError("query rejected [anomaly:under-specified]: no substantive search terms")
+    if len(substantive) == 1 and alnum_len < (3 if has_site else 7):
+        raise ValueError("query rejected [anomaly:under-specified]: single-word query must be >=7 chars or include context/site:")
+    sb = get_se_bridge()
+    if "query_guard" in sb.current_capabilities():
+        resp = sb.rerank_task({"task": "guard_query", "query": q[:400]})
+        if isinstance(resp, dict) and resp.get("blocked"):
+            raise ValueError("query rejected [anomaly:semantic-guard]: query resembles spam or prompt injection")
+    return q
 
 
 def get_se_bridge():
@@ -218,6 +267,46 @@ def search_duckduckgo(query, max_results=10, freshness=None, news=False):
             continue
         last_err = f"duckduckgo HTTP {status}"
     return [], last_err
+
+
+def search_anysearch(query, max_results=10):
+    """Query AnySearch unified search API (no API key required; shared per-IP quota)."""
+    sb = get_se_bridge()
+    payload = json.dumps({
+        "query": query,
+        "max_results": max(1, min(int(max_results), 20)),
+        "format": "json",
+    }).encode("utf-8")
+    try:
+        _, status, _, data = sb.ssrf_safe_fetch(
+            "https://api.anysearch.com/v1/search",
+            headers={"Content-Type": "application/json"},
+            timeout=15,
+            max_bytes=2 * 1024 * 1024,
+            method="POST",
+            body=payload,
+        )
+        if status != 200:
+            return [], f"anysearch HTTP {status}"
+        obj = json.loads(data.decode("utf-8", "replace"))
+        if obj.get("code") not in (None, 0):
+            return [], f"anysearch error: {obj.get('message', 'unknown')}"
+        rows = (obj.get("data") or obj).get("results") or []
+        hits = []
+        for r in rows:
+            url = (r.get("url") or "").strip()
+            if not url.startswith(("http://", "https://")):
+                continue
+            snippet = (r.get("snippet") or r.get("content") or "").strip()
+            hits.append({
+                "url": url,
+                "title": (r.get("title") or url).strip(),
+                "snippet": " ".join(snippet.split())[:400],
+                "engine": "anysearch",
+            })
+        return hits[:max_results], None
+    except Exception as e:
+        return [], str(e)
 
 
 def search_bing_rss(query, max_results=10):
@@ -534,11 +623,7 @@ def headless_read(args):
 
 def headless_scout(args):
     """Handle `scout` tool arguments in standalone headless mode."""
-    query = str(args.get("query") or "").strip()
-    if len(query) < 2 or len(query) > 400:
-        raise ValueError("query must be 2-400 characters")
-    if URL_ONLY_RE.match(query):
-        raise ValueError("query must be search terms, not a raw URL (use read)")
+    query = validate_scout_query(args.get("query") or "")
 
     max_results = max(1, min(int(args.get("max_results", 10)), 20))
     engines = args.get("engines")
@@ -554,6 +639,7 @@ def headless_scout(args):
     engine_map = {
         "duckduckgo": lambda: search_duckduckgo(query, max_results, freshness=freshness, news=news),
         "bing-rss": lambda: search_bing_rss(query, max_results),
+        "anysearch": lambda: search_anysearch(query, max_results),
         "wikipedia": lambda: search_wikipedia(query, max_results, lang=lang),
         "arxiv": lambda: search_arxiv(query, max_results),
         "github": lambda: search_github(query, max_results),
@@ -588,6 +674,12 @@ def headless_scout(args):
                 lists.append(hits)
             if err:
                 errors["bing-rss"] = err
+        if (merge or not lists) and "anysearch" not in exclude:
+            hits, err = engine_map["anysearch"]()
+            if hits:
+                lists.append(hits)
+            if err:
+                errors["anysearch"] = err
         if merge and "wikipedia" not in exclude:
             hits, err = engine_map["wikipedia"]()
             if hits:

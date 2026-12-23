@@ -132,6 +132,23 @@ class TestHeadlessSearch(unittest.TestCase):
             self.assertEqual(yt_out["documents"][0]["kind"], "youtube")
             self.assertEqual(yt_out["documents"][0]["text"], "hello world")
 
+    def test_validate_scout_query_and_anysearch_parser(self):
+        for bad in ("hi", "https://example.com", "@alice", "aaaaaaa", "please help me"):
+            with self.assertRaises(ValueError):
+                hs.validate_scout_query(bad)
+        self.assertEqual(hs.validate_scout_query("python asyncio"), "python asyncio")
+
+        sb = hs.get_se_bridge()
+        payload = json.dumps({
+            "code": 0,
+            "data": {"results": [{"title": "Asyncio", "url": "https://docs.python.org/3/library/asyncio.html", "snippet": "Concurrency"}]},
+        }).encode("utf-8")
+        with mock.patch.object(sb, "ssrf_safe_fetch", return_value=("https://api.anysearch.com/v1/search", 200, {}, payload)):
+            hits, err = hs.search_anysearch("python asyncio", max_results=5)
+        self.assertIsNone(err)
+        self.assertEqual(hits[0]["engine"], "anysearch")
+        self.assertEqual(hits[0]["url"], "https://docs.python.org/3/library/asyncio.html")
+
 
 class TestCuplivoStreamableHttp(unittest.TestCase):
     def test_http_mcp_endpoint_and_cuplivo_config(self):
