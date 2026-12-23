@@ -1280,6 +1280,14 @@ export function rankPrimaryResults(query, results, maxResults, options) {
       }
     }
     const shellPenalty = hostDemoted ? -0.8 : 0;
+    let newsGuardPenalty = 0;
+    if (options && options.newsMode) {
+      if (weighted.length >= 3 && bodyCov < 0.5) newsGuardPenalty -= 0.65;
+      if (!/[^\u0000-\u024F]/.test(qLower)) {
+        const nonLatin = (fullHay.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}]/gu) || []).length;
+        if (nonLatin >= 6) newsGuardPenalty -= 1.1;
+      }
+    }
     // Context tokens only reward overlap; missing context never penalizes.
     // 0.45 lets a fully context-matching result overtake the positional prior
     // (gap ~0.4) without letting half-matches scramble the order.
@@ -1299,7 +1307,7 @@ export function rankPrimaryResults(query, results, maxResults, options) {
         else if (/\/(?:issues|pull)\//i.test(sig.urlPath)) siteQuality -= 0.25;
       }
     }
-    const score = (2.2 / (1 + idx * 0.22)) + (titleCov * 0.40) + (bodyCov * 0.25) + (ctxCov * 0.45) + snipBonus + authBoost + freshBoost + freshnessMismatchPenalty + siteQuality + templatePenalty + seoFarmPenalty + storefrontPenalty + slopPenalty + listingBaitPenalty + threatPenalty + staleYearPenalty + shellPenalty;
+    const score = (2.2 / (1 + idx * 0.22)) + (titleCov * 0.40) + (bodyCov * 0.25) + (ctxCov * 0.45) + snipBonus + authBoost + freshBoost + freshnessMismatchPenalty + newsGuardPenalty + siteQuality + templatePenalty + seoFarmPenalty + storefrontPenalty + slopPenalty + listingBaitPenalty + threatPenalty + staleYearPenalty + shellPenalty;
     scored.push({ r, idx, bodyHits, score });
   }
   const matchedCount = scored.filter(s => s.bodyHits > 0).length;

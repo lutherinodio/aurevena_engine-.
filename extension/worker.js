@@ -1289,7 +1289,7 @@ export async function toolFetchPage(args) {
 
 export async function toolCheckX(args) {
   const raw = args ? (args.query || args.handle || args.url || '') : '';
-  const input = typeof raw === 'string' ? raw.trim() : '';
+  const input = typeof raw === 'string' ? raw.trim().slice(0, 400) : '';
   let xUrl = 'https://x.com/';
   const searchBits = [];
   let statusTarget = null;
