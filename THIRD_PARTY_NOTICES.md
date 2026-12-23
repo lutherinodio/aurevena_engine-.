@@ -44,6 +44,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | `bridge/models/minilm/model_quantized.onnx` (`~23 MB`) | [`Xenova/all-MiniLM-L6-v2`](https://huggingface.co/Xenova/all-MiniLM-L6-v2/tree/751bff37182d3f1213fa05d7196b954e230abad9) (`751bff37182d3f1213fa05d7196b954e230abad9`) | `Apache-2.0` | SHA-256 `afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1` (verified by `scripts/setup.sh`) |
 | `bridge/models/minilm/vocab.txt` (`~232 KB`) | [`Xenova/all-MiniLM-L6-v2`](https://huggingface.co/Xenova/all-MiniLM-L6-v2/tree/751bff37182d3f1213fa05d7196b954e230abad9) (`751bff37182d3f1213fa05d7196b954e230abad9`) | `Apache-2.0` | SHA-256 `07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3` (verified by `scripts/setup.sh`) |
+| `bridge/models/ce/model_quantized.onnx` (`~4.3 MB`) | [`Xenova/ms-marco-TinyBERT-L-2-v2`](https://huggingface.co/Xenova/ms-marco-TinyBERT-L-2-v2/tree/b76bb5e1fefd66aa36cd108622d768e86c015ff1) (`b76bb5e1fefd66aa36cd108622d768e86c015ff1`) | `Apache-2.0` | SHA-256 `026c2ec3257cd351696e45bbd6040bb83cf818ba89059b4344bd6350138b62ce` (verified by `scripts/setup.sh`) |
 | `extension/data/hagezi-multi.txt` (`~3.9 MB`) | [`hagezi/dns-blocklists`](https://github.com/hagezi/dns-blocklists) ([GPL-3.0 LICENSE](https://github.com/hagezi/dns-blocklists/blob/main/LICENSE)) | `GPL-3.0` | Dynamic upstream blocklist fetched at setup; read locally as plain-text host-vetting data (not compiled into extension code) |
 
 ## Host Python / Runtime Libraries
@@ -60,7 +61,7 @@ Installed separately by the host (`pip install -r bridge/requirements.txt` or Te
 ## Downstream Redistribution & Corpus Checklist
 
 > [!TIP]
-> Use [`scripts/package-extension.sh`](scripts/package-extension.sh) to build clean, deterministic ZIPs that exclude `bridge/models/` and local host configs (`~/.search-engine/*`).
+> Use [`scripts/package-extension.sh`](scripts/package-extension.sh) to build clean, deterministic ZIPs that exclude `bridge/models/`, `extension/data/` (`hagezi-multi.txt`), and local host configs (`~/.search-engine/*`).
 
 | Distribution Scenario | Required Obligations |
 | --- | --- |

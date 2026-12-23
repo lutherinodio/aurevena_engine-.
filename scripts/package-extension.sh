@@ -25,7 +25,7 @@ python3 - "$EXT_DIR" "$OUT_PATH" <<'PY'
 import hashlib, os, stat, sys, zipfile
 
 ext_dir, out_path = sys.argv[1], sys.argv[2]
-skip_dirs = {"__pycache__", ".git", "node_modules"}
+skip_dirs = {"__pycache__", ".git", "node_modules", "data"}
 FIXED_DT = (2026, 1, 1, 0, 0, 0)
 
 with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
