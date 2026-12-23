@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "id": "aurevena-search",
+  "name": {
+    "en": "Aurevena Search",
+    "zh": "Aurevena 搜索"
+  },
+  "description": {
+    "en": "Web, code, package, and paper search plus page/PDF/YouTube reading. Works standalone via public APIs or with local se-bridge (MiniLM/TinyBERT rerank, DDG/Bing, PDF, YouTube).",
+    "zh": "网页、代码、软件包与学术论文搜索及网页/PDF/YouTube 阅读。支持独立运行或连接本地 se-bridge（MiniLM/TinyBERT 重排、DDG/Bing、PDF、YouTube）。"
+  },
+  "version": "1.33.9",
+  "api": 1,
+  "runtime": "js",
+  "entry": "cuplivo/main.js",
+  "icon": "extension/icon.svg",
+  "capabilities": [
+    "tools",
+    "http",
+    "storage"
+  ],
+  "http": {
+    "allow": [
+      "https:",
+      "http://127.0.0.1:8771"
+    ]
+  },
+  "tools": [
+    {
+      "name": "scout",
+      "description": "Search web, code, packages, or papers. Uses local se-bridge when configured (DuckDuckGo + Bing RSS + neural rerank), or falls back to CORS-open APIs (wikipedia, github, npm, hacker-news, openalex, stackexchange).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Focused search query (2-400 chars)."
+          },
+          "engines": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Optional engine list: duckduckgo, bing-rss, wikipedia, github, npm, hacker-news, openalex, stackexchange."
+          },
+          "max_results": {
+            "type": "integer",
+            "description": "Max results (1-20, default 10)."
+          },
+          "lang": {
+            "type": "string",
+            "description": "Language code (default en)."
+          },
+          "merge": {
+            "type": "boolean",
+            "description": "Fuse multiple engines with RRF."
+          },
+          "news": {
+            "type": "boolean",
+            "description": "Prefer news results (requires se-bridge)."
+          },
+          "freshness": {
+            "type": "string",
+            "enum": ["day", "week", "month", "year"]
+          },
+          "fetch_top": {
+            "type": "integer",
+            "description": "Inline-fetch top N results (0-5, requires se-bridge)."
+          },
+          "format": {
+            "type": "string",
+            "enum": ["readable", "auto"]
+          }
+        },
+        "required": ["query"]
+      }
+    },
+    {
+      "name": "read",
+      "description": "Read a web page, PDF, or YouTube transcript. Uses local se-bridge when configured (SSRF-safe fetch, PDF, YouTube, MiniLM distill), or direct browser fetch fallback for CORS-enabled URLs.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Single URL to read."
+          },
+          "urls": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Up to 12 URLs to batch-read."
+          },
+          "query": {
+            "type": "string",
+            "description": "Optional focus query for distillation."
+          },
+          "max_chars": {
+            "type": "integer",
+            "description": "Character limit per document (default 8000, 0 = full)."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Pagination offset in characters."
+          },
+          "distill": {
+            "type": "boolean",
+            "description": "Use MiniLM query-focused distillation (requires se-bridge)."
+          },
+          "format": {
+            "type": "string",
+            "enum": ["readable", "auto"]
+          }
+        }
+      }
+    },
+    {
+      "name": "configure_bridge",
+      "description": "Save and verify local se-bridge URL and bearer token (from ~/.search-engine/bridge.json) for full DuckDuckGo/Bing/PDF/YouTube/rerank support.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Bridge base URL (default http://127.0.0.1:8771)."
+          },
+          "token": {
+            "type": "string",
+            "description": "Bearer token from ~/.search-engine/bridge.json."
+          }
+        },
+        "required": ["token"]
+      }
+    }
+  ]
+}

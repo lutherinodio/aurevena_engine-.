@@ -183,10 +183,31 @@ class TestCuplivoStreamableHttp(unittest.TestCase):
             req_del = urllib.request.Request(base, headers={"Authorization": "Bearer test-cuplivo-token"}, method="DELETE")
             with urllib.request.urlopen(req_del, timeout=5) as resp:
                 self.assertEqual(resp.status, 204)
+
+            # 204 on OPTIONS CORS preflight
+            req_opt = urllib.request.Request(base, method="OPTIONS")
+            with urllib.request.urlopen(req_opt, timeout=5) as resp:
+                self.assertEqual(resp.status, 204)
+                self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "*")
         finally:
             sb.TOKEN = old_tok
             server.shutdown()
             server.server_close()
+
+    def test_cuplivo_plugin_manifest_valid(self):
+        manifest_path = os.path.join(REPO_ROOT, "plugin.json")
+        self.assertTrue(os.path.exists(manifest_path))
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+        self.assertEqual(manifest["schema"], 1)
+        self.assertEqual(manifest["runtime"], "js")
+        self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, manifest["entry"])))
+        self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, manifest["icon"])))
+        self.assertIn("tools", manifest["capabilities"])
+        self.assertIn("http", manifest["capabilities"])
+        self.assertIn("storage", manifest["capabilities"])
+        tool_names = [t["name"] for t in manifest["tools"]]
+        self.assertEqual(tool_names, ["scout", "read", "configure_bridge"])
 
 
 if __name__ == "__main__":

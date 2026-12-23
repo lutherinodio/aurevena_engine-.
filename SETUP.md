@@ -64,9 +64,12 @@ Security guarantees:
   - For a custom fork/mirror: run `./scripts/fork-setup.sh <owner/repo> [plugin-id] [plugin-name]` to update `extension/manifest.json`, `antigem-plugins.json`, `bridge/se-bridge`, and `extension/worker.js`.
   - Run `./scripts/setup.sh` first so `extension/data/hagezi-multi.txt` is present, package cleanly via `./scripts/package-extension.sh`, install via **App plugins -> Add ZIP** (or add your fork URL under **Repositories**), toggle **On**, and enable it in **MCP settings**.
 
-## 5. Run as Standalone MCP Server (Cuplivo, Claude Desktop, Cursor, OpenCode)
+## 5. Run in Cuplivo & Standalone MCP Hosts
 
-- **Cuplivo (Android & Desktop via Streamable HTTP)**:
+- **Cuplivo Native Plugin (`Plugins -> + -> Import from GitHub`)**:
+  Enter `https://github.com/lutherinodio/aurevena_engine-.` (root [`plugin.json`](plugin.json) + [`cuplivo/main.js`](cuplivo/main.js)). Works standalone via public APIs, or call `configure_bridge` with your `~/.search-engine/bridge.json` token to route `scout`/`read` through local `se-bridge` (`127.0.0.1:8771`).
+
+- **Cuplivo (Android & Desktop via Streamable HTTP MCP)**:
   Start `se-bridge` (`./scripts/start-bridge.sh`), then generate the ready-to-import JSON and paste it into Cuplivo (**Settings -> MCP -> Import JSON**):
   ```bash
   python3 bridge/se-bridge --cuplivo-config
