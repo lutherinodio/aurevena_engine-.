@@ -497,10 +497,11 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
     await sleep(_useFull ? 400 : 250);
     if (!info) throw new Error('ddg: tab vanished before load');
     const extractOnce = async () => {
+      const extractCap = Math.min(60, Math.max(1, Number((_opts && _opts.page) || 1)) * maxResults);
       const inj = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         func: ddgExtract,
-        args: [maxResults]
+        args: [extractCap]
       });
       return inj && inj[0] && inj[0].result ? inj[0].result : null;
     };
@@ -515,29 +516,35 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
       list = payload && Array.isArray(payload.results) ? payload.results : [];
       pt = (payload && payload.pageTitle) || info.title || 'unknown';
     }
-    // Load page 2 inside the already-open Full DDG tab when deep pools (>10) are requested.
-    if (_useFull && !newsVertical && list.length > 0 && list.length < Math.min(maxResults, 22)
-        && payload && payload.hasMoreResults && Date.now() < deadline - 4500) {
+    // Load deeper pages inside the already-open Full DDG tab when page > 1 or deep pools (>10) are requested.
+    const ddgPage = Math.max(1, Number((_opts && _opts.page) || 1));
+    const desiredCount = Math.min(ddgPage * maxResults, 60);
+    const maxClicks = ddgPage > 1 ? Math.min(ddgPage, 5) : 1;
+    for (let clickIdx = 0; clickIdx < maxClicks && _useFull && !newsVertical && list.length > 0
+        && list.length < Math.min(desiredCount, 50) && payload && payload.hasMoreResults
+        && Date.now() < deadline - 4500; clickIdx++) {
       try {
         const clickedInj = await chrome.scripting.executeScript({
           target: { tabId: tab.id },
           func: ddgClickMoreResults,
           args: []
         });
-        if (clickedInj && clickedInj[0] && clickedInj[0].result === true) {
-          const prevCount = list.length;
-          for (let mp = 0; mp < 6 && Date.now() < deadline - 2500; mp++) {
-            await sleep(400);
-            const expanded = await extractOnce();
-            const expList = expanded && Array.isArray(expanded.results) ? expanded.results : [];
-            if (expList.length > prevCount) {
-              payload = expanded;
-              list = expList;
-              break;
-            }
+        if (!clickedInj || !clickedInj[0] || clickedInj[0].result !== true) break;
+        const prevCount = list.length;
+        let grew = false;
+        for (let mp = 0; mp < 6 && Date.now() < deadline - 2500; mp++) {
+          await sleep(400);
+          const expanded = await extractOnce();
+          const expList = expanded && Array.isArray(expanded.results) ? expanded.results : [];
+          if (expList.length > prevCount) {
+            payload = expanded;
+            list = expList;
+            grew = true;
+            break;
           }
         }
-      } catch (e) { /* keep page-1 results */ }
+        if (!grew) break;
+      } catch (e) { break; }
     }
     if (list.length === 0) {
       if (/anomaly|captcha|robot|just a moment/i.test(pt)) {
@@ -563,19 +570,20 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
       const deduped = [];
       const seenUrls = new Set();
       for (const item of list) {
-        if (pushResult(deduped, seenUrls, item, maxResults)) break;
+        if (pushResult(deduped, seenUrls, item, desiredCount)) break;
       }
+      const pageResults = ddgPage > 1 ? deduped.slice((ddgPage - 1) * maxResults, ddgPage * maxResults) : deduped;
       if (_opts && _opts.rich) {
         const { cleanDuckAssist, cleanInfobox, cleanRel, didYouMean } = sanitizeDdgRichExtras(payload);
         return {
-          results: deduped,
+          results: pageResults,
           duck_assist: cleanDuckAssist,
           infobox: cleanInfobox,
           related_queries: cleanRel,
           did_you_mean: didYouMean
         };
       }
-      return deduped;
+      return pageResults;
     }
   } finally {
     chrome.tabs.remove(tab.id).catch(() => {});
@@ -831,7 +839,7 @@ export function googleExtract(maxResults) {
   };
 }
 
-async function _searchGoogleTab(query, maxResults, lang, freshness) {
+async function _searchGoogleTab(query, maxResults, lang, freshness, page = 1) {
   if (typeof chrome.tabs === 'undefined' || typeof chrome.scripting === 'undefined') {
     throw new Error('google: tabs/scripting APIs unavailable');
   }
@@ -839,7 +847,8 @@ async function _searchGoogleTab(query, maxResults, lang, freshness) {
   const df = freshness && DDG_DF[freshness] ? '&tbs=qdr:' + DDG_DF[freshness] : '';
   const hl = baseLang && /^[a-z]{2,3}$/.test(baseLang) ? '&hl=' + encodeURIComponent(baseLang) : '&hl=en';
   const num = Math.min(Math.max(Number(maxResults) || 10, 10), 20);
-  const url = 'https://www.google.com/search?q=' + encodeURIComponent(query) + '&num=' + num + '&pws=0' + hl + df;
+  const start = (Math.max(1, Number(page) || 1) - 1) * num;
+  const url = 'https://www.google.com/search?q=' + encodeURIComponent(query) + '&num=' + num + (start > 0 ? '&start=' + start : '') + '&pws=0' + hl + df;
   const tab = await chrome.tabs.create({ url: url, active: false });
   let list = [];
   let aiOverview = null;
@@ -1000,8 +1009,8 @@ async function _searchGoogleTab(query, maxResults, lang, freshness) {
   };
 }
 
-export function searchGoogleBrowser(query, maxResults, lang, freshness) {
-  return serializeByHost('google.com', () => _searchGoogleTab(query, maxResults, lang, freshness), 0);
+export function searchGoogleBrowser(query, maxResults, lang, freshness, page = 1) {
+  return serializeByHost('google.com', () => _searchGoogleTab(query, maxResults, lang, freshness, page), 0);
 }
 
 const REDDIT_NOISE_PATH_RE = /^\/(?:login|register|account|policies|prefs|privacy|user\/[^/]+\/(?:saved|hidden|upvoted|downvoted)|submit)\b/i;
@@ -1370,15 +1379,16 @@ function parseArxivAtom(xml) {
   return entries;
 }
 
-export async function searchArxiv(query, maxResults, freshness) {
+export async function searchArxiv(query, maxResults, freshness, page = 1) {
   const cap = Math.min(Math.max(Number(maxResults) || 10, 5), 15);
+  const start = (Math.max(1, Number(page) || 1) - 1) * cap;
   const runOnce = async (maxTerms) => {
     const built = buildArxivApiQuery(query, maxTerms);
     if (!built.idList.length && !built.searchQuery) return { built, items: [] };
     const params = [];
     if (built.searchQuery) params.push('search_query=' + encodeURIComponent(built.searchQuery));
     if (built.idList.length > 0) params.push('id_list=' + encodeURIComponent(built.idList.join(',')));
-    params.push('start=0', 'max_results=' + cap);
+    params.push('start=' + start, 'max_results=' + cap);
     if (built.searchQuery) {
       params.push('sortBy=' + (freshness ? 'submittedDate' : 'relevance'), 'sortOrder=descending');
     }
@@ -1408,11 +1418,12 @@ export async function searchArxiv(query, maxResults, freshness) {
   return list;
 }
 
-export async function searchOpenAlex(query, maxResults, freshness) {
+export async function searchOpenAlex(query, maxResults, freshness, page = 1) {
   const cleanQ = String(query || '').replace(/(?:^|\s)site:[^\s]+/gi, ' ').replace(/\s+/g, ' ').trim();
   const compact = distillLongQuery(cleanQ, 5) || cleanQ;
   if (!compact || compact.length < 2) return [];
   const cap = Math.min(Math.max(Number(maxResults) || 10, 5), 15);
+  const p = Math.max(1, Number(page) || 1);
   let filterPart = '';
   const nowYear = new Date().getUTCFullYear();
   if (freshness === 'day' || freshness === 'week' || freshness === 'month' || freshness === 'year') {
@@ -1420,7 +1431,7 @@ export async function searchOpenAlex(query, maxResults, freshness) {
     filterPart = '&filter=publication_year:>=' + minYear;
   }
   const url = 'https://api.openalex.org/works?search=' + encodeURIComponent(compact)
-    + '&per-page=' + cap + filterPart
+    + '&per-page=' + cap + '&page=' + p + filterPart
     + '&select=id,title,publication_year,publication_date,cited_by_count,primary_location,open_access,abstract_inverted_index';
   let data;
   try {

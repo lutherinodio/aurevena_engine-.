@@ -1717,6 +1717,7 @@ export function formatReadableSearch(out) {
   lines.push('# Search: ' + (out.query || ''));
   const meta = [];
   if (out.engine) meta.push('Engine: ' + out.engine);
+  if (Number.isFinite(out.page) && out.page > 1) meta.push('Page ' + out.page);
   if (Number.isFinite(out.result_count)) meta.push(out.result_count + ' results');
   if (out.lang) meta.push('Lang: ' + out.lang);
   if (Number.isFinite(out.elapsed_ms)) meta.push(out.elapsed_ms + 'ms');
@@ -1781,6 +1782,9 @@ export function formatReadableSearch(out) {
     lines.push('', '## Site Map (' + out.site_map.paths.length + ' paths)', '');
     for (const p of out.site_map.paths.slice(0, 40)) lines.push('- ' + p);
     if (out.site_map.paths.length > 40) lines.push('- ... (+' + (out.site_map.paths.length - 40) + ' more paths)');
+  }
+  if (Number.isFinite(out.next_page)) {
+    lines.push('', '> Next page: pass `page: ' + out.next_page + '` to `scout`.');
   }
   if (Array.isArray(out.people_also_ask) && out.people_also_ask.length > 0) {
     lines.push('', '## People Also Ask', '');

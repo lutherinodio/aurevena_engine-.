@@ -489,6 +489,7 @@ export async function executeSearch(args, validatedQuery, retryState) {
   const apiKwQuery = distillLongQuery(stripSearchOperators(query)) || query;
   const rawMax = args && (args.max_results !== undefined ? args.max_results : (args.limit !== undefined ? args.limit : args.num_results));
   const maxResults = clampInt(rawMax, prefs.default_max_results, 1, 20, 'max_results');
+  const page = clampInt(args && args.page, 1, 1, 10, 'page');
   const mapSite = !!(args && (args.map_site === true || args.mapSite === true));
   const mapLimit = clampInt(args && args.map_limit, 200, 1, 500, 'map_limit');
   const siteFilter = parseQueryParts(query).siteFilter;
@@ -506,7 +507,7 @@ export async function executeSearch(args, validatedQuery, retryState) {
   const lang = rawLang || prefs.default_lang || detectLang(query);
   const context = args && typeof args.context === 'string' ? normalizeQueryText(stripSearchOperators(args.context)).slice(0, 300) : '';
   const contextTokens = buildContextTokens(query, context);
-  const cacheKey = CACHE_PREFIX + query.toLowerCase() + '|' + maxResults + (merge ? '|m' : '') + (newsMode ? '|n' : '') + (verify ? '|v' : '') + '|f=' + freshness + '|' + lang
+  const cacheKey = CACHE_PREFIX + query.toLowerCase() + '|' + maxResults + '|p=' + page + (merge ? '|m' : '') + (newsMode ? '|n' : '') + (verify ? '|v' : '') + '|f=' + freshness + '|' + lang
     + ((mapSite || siteFilter) ? '|sm=' + (mapSite ? '1' : '0') + ':' + mapLimit : '')
     + '|c=' + (context ? shortHash(context.toLowerCase()) : '')
     + '|lr=' + (prefs.enable_local_recall ? '1' : '0') + '|rr=' + (prefs.enable_rerank ? '1' : '0')
@@ -591,15 +592,15 @@ export async function executeSearch(args, validatedQuery, retryState) {
   const rankOpts = { newsMode, freshness, contextTokens, demotedHosts: getDemotedHosts() };
   let chain = [
     ...(explicitBrave ? [{ name: 'brave', kind: 'primary', run: () => searchBrave(query, poolSize) }] : []),
-    ...(explicitGoogle ? [{ name: 'google', kind: 'browser', run: () => searchGoogleBrowser(query, poolSize, lang, freshness) }] : []),
+    ...(explicitGoogle ? [{ name: 'google', kind: 'browser', run: () => searchGoogleBrowser(query, poolSize, lang, freshness, page) }] : []),
     ...(explicitReddit ? [{ name: 'reddit', kind: 'browser', run: () => searchRedditBrowser(query, poolSize, lang, freshness) }] : []),
     ...(explicitQuora ? [{ name: 'quora', kind: 'browser', run: () => searchQuoraBrowser(query, poolSize, lang, freshness) }] : []),
     ...(explicitGithub ? [{ name: 'github', kind: 'api', run: () => searchGithubRepos(apiKwQuery, maxResults) }] : []),
     ...(explicitNpm ? [{ name: 'npm', kind: 'api', run: () => searchNpmRegistry(apiKwQuery, maxResults) }] : []),
-    ...(explicitArxiv ? [{ name: 'arxiv', kind: 'api', run: () => searchArxiv(query, maxResults, freshness) }] : []),
-    ...(explicitOpenAlex ? [{ name: 'openalex', kind: 'api', run: () => searchOpenAlex(apiKwQuery, maxResults, freshness) }] : []),
+    ...(explicitArxiv ? [{ name: 'arxiv', kind: 'api', run: () => searchArxiv(query, maxResults, freshness, page) }] : []),
+    ...(explicitOpenAlex ? [{ name: 'openalex', kind: 'api', run: () => searchOpenAlex(apiKwQuery, maxResults, freshness, page) }] : []),
     ...(seSiteExplicit ? [seEntry] : []),
-    { name: 'ddg', kind: 'browser', run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness, { rich: true }) },
+    { name: 'ddg', kind: 'browser', run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness, { rich: true, page: page }) },
     { name: 'bing-rss', kind: 'api', run: () => searchBingRss(kwQuery, maxResults) },
     { name: 'wikipedia', kind: 'api', run: () => searchWikipedia(apiKwQuery, maxResults, lang) },
     { name: 'hacker-news', kind: 'api', run: () => searchHackerNews(apiKwQuery, maxResults) },
@@ -977,6 +978,8 @@ export async function executeSearch(args, validatedQuery, retryState) {
     query: query,
     engine: engine,
     lang: lang,
+    page: page,
+    next_page: (results.length >= maxResults && page < 10) ? page + 1 : null,
     result_count: results.length,
     elapsed_ms: elapsedMs,
     flagged_count: flagged.length,

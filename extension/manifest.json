@@ -96,6 +96,13 @@
           "news": {
             "type": "boolean"
           },
+          "page": {
+            "default": 1,
+            "description": "1-indexed result page (1-10) for deeper results like clicking Next page.",
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          },
           "query": {
             "description": "One focused specific question or multi-aspect clause (\u003c=20 words, or a specific \u003e=7 char term like 'pytorch'; \u003e=3 chars with site:\u003chost\u003e; CJK \u003e=8 chars or \u003e=4 with site:; unspaced Thai \u003e=10 chars). No filler-only queries, raw URLs, or prompt delimiters.",
             "maxLength": 400,
@@ -323,5 +330,5 @@
     "scripting",
     "antigemFiles"
   ],
-  "version": "1.33.5"
+  "version": "1.33.6"
 }
