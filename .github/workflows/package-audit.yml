@@ -1,0 +1,62 @@
+name: Package & Supply-Chain Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Shell script lint & syntax check
+        run: |
+          for s in scripts/*.sh; do
+            bash -n "$s"
+            if command -v shellcheck >/dev/null 2>&1; then
+              shellcheck -S warning "$s"
+            fi
+          done
+
+      - name: Version & metadata parity check
+        run: |
+          python3 - <<'PY'
+          import json
+          m = json.load(open("extension/manifest.json", encoding="utf-8"))
+          p = json.load(open("antigem-plugins.json", encoding="utf-8"))["plugins"][0]
+          assert m["id"] == p["id"], f"id mismatch: {m['id']} != {p['id']}"
+          assert m["version"] == p["version"], f"version mismatch: {m['version']} != {p['version']}"
+          assert m["license"] == "Apache-2.0", m.get("license")
+          print("Parity OK:", m["id"], m["version"])
+          PY
+
+      - name: Clean-room ZIP boundary test (blocklist & ONNX exclusion)
+        run: |
+          mkdir -p extension/data bridge/models/minilm
+          echo "bad-domain.test" > extension/data/hagezi-multi.txt
+          echo "dummy" > bridge/models/minilm/model_quantized.onnx
+          ./scripts/package-extension.sh dist/audit.zip
+          python3 - <<'PY'
+          import zipfile
+          names = zipfile.ZipFile("dist/audit.zip").namelist()
+          bad = [n for n in names if n.startswith("data/") or "hagezi" in n or n.endswith(".onnx")]
+          assert not bad, f"Clean-room leak: {bad}"
+          print(f"Clean-room ZIP verified ({len(names)} entries)")
+          PY
+          rm -rf extension/data bridge/models dist

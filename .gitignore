@@ -10,13 +10,19 @@ distrust.json
 bridge/models/
 *.onnx
 vocab.txt
-extension/data/hagezi-multi.txt
+extension/data/
 
-# Python & Node artifacts
+# Python, Node, & packaging artifacts
 __pycache__/
 *.pyc
+.pytest_cache/
+.venv/
+venv/
 node_modules/
 dist/
+*.zip
+*.tmp
 *.log
 *.tar.gz
 .DS_Store
+luther-alpha-*.md

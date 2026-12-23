@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: python -m pip install --no-cache-dir "numpy>=1.26.0"
+
+      - name: Run full test suite
+        env:
+          SE_EXT_DIR: ${{ github.workspace }}/extension
+        run: |
+          for t in tests/test_*.mjs; do
+            node --experimental-vm-modules --no-warnings "$t"
+          done
+          python3 -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Verify manifest and plugin index parity
+        run: |
+          python3 - <<'PY'
+          import json
+          m = json.load(open("extension/manifest.json", encoding="utf-8"))
+          p = json.load(open("antigem-plugins.json", encoding="utf-8"))["plugins"][0]
+          assert m["id"] == p["id"], (m["id"], p["id"])
+          assert m["version"] == p["version"], (m["version"], p["version"])
+          print("Version verified:", m["id"], m["version"])
+          PY
+
+      - name: Build and verify clean extension ZIP
+        run: |
+          ./scripts/package-extension.sh
+          ZIP_FILE=$(ls -1 dist/*.zip | head -n1)
+          python3 - "$ZIP_FILE" <<'PY'
+          import sys, zipfile
+          names = zipfile.ZipFile(sys.argv[1]).namelist()
+          bad = [n for n in names if n.startswith("data/") or "hagezi" in n or n.endswith(".onnx")]
+          assert not bad, f"Forbidden artifacts in release ZIP: {bad}"
+          print(f"Verified {sys.argv[1]} ({len(names)} entries)")
+          PY
+          sha256sum "$ZIP_FILE" > "${ZIP_FILE}.sha256"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v$(python3 -c 'import json; print(json.load(open("extension/manifest.json"))["version"])')"
+          fi
+          gh release create "$TAG" dist/*.zip dist/*.sha256 \
+            --title "Aurevena Search $TAG" \
+            --generate-notes \
+            --latest || gh release upload "$TAG" dist/*.zip dist/*.sha256 --clobber
