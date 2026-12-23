@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train semantic quantized tiny MLPs (rerank + slop) using distilled passages & TinyBERT soft labels."""
+"""Train semantic quantized tiny MLPs (rerank + slop) with cross-topic hard negatives & TinyBERT distillation."""
 import os
 import sys
 import numpy as np
@@ -18,8 +18,7 @@ from geometric.tiny_mlp import (
     train_mlp,
 )
 
-# Includes paraphrase/synonym queries (low keyword overlap, high semantic match),
-# distilled primary-doc passages, and keyword-trap hard negatives.
+# (query, [(text, url, host, label_or_None)], is_val_group)
 SEMANTIC_GROUPS = [
     ("database crash recovery append log flushing", [
         ("Write-Ahead Logging appends changes to -wal and copies pages back during checkpoint", "https://sqlite.org/wal.html", "sqlite.org", 1.0),
@@ -58,7 +57,22 @@ SEMANTIC_GROUPS = [
         ("distribute-cpus-across-cores and prefer-align-cpus-by-uncorecache CPUManager policy options", "https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/", "kubernetes.io", 1.0),
         ("You won't believe these 10 weird coding tricks click here", "https://clickbait.info/tricks", "clickbait.info", 0.0),
     ], False),
-    # Held-out semantic paraphrase validation group (zero verbatim query words like 'raft' or 'paxos')
+    ("verifying tls certificate hostname pinning against dns rebinding", [
+        ("Pinning the resolved public IP and passing the original hostname via SNI prevents TOCTOU DNS rebinding", "https://owasp.org/www-community/attacks/Server_Side_Request_Forgery", "owasp.org", 1.0),
+        ("Certificate verification checks SubjectAlternativeName against the requested hostname during TLS handshake", "https://datatracker.ietf.org/doc/html/rfc6125", "datatracker.ietf.org", 1.0),
+        ("Free VPN proxy bypass unblocked websites 2026", "https://vpn-promo.biz/free", "vpn-promo.biz", 0.0),
+    ], False),
+    ("zero overhead kernel packet tracing with ebpf kprobes", [
+        ("eBPF programs attach to kprobes and tracepoints inside the Linux kernel with verifier safety checks", "https://docs.kernel.org/bpf/index.html", "docs.kernel.org", 1.0),
+        ("eBPF maps share aggregated latency histograms between kernel space and user space", "https://ebpf.io/what-is-ebpf/", "ebpf.io", 1.0),
+        ("Top 10 antivirus software free download 2026", "https://top10-soft.shop/av", "top10-soft.shop", 0.0),
+    ], False),
+    ("git content addressable blob tree commit object storage", [
+        ("Git stores snapshots as content-addressed blob and tree objects indexed by SHA-1 or SHA-256 hashes", "https://git-scm.com/book/en/v2/Git-Internals-Git-Objects", "git-scm.com", 1.0),
+        ("Packfiles delta-compress loose Git objects for compact repository transfer", "https://git-scm.com/book/en/v2/Git-Internals-Packfiles", "git-scm.com", 1.0),
+        ("Best 5 project management tools pricing comparison", "https://saas-list.biz/pm", "saas-list.biz", 0.0),
+    ], False),
+    # Held-out semantic paraphrase validation group
     ("fault tolerant leader election and replicated state machine agreement", [
         ("Raft is a consensus algorithm designed as an alternative to the Paxos family for replicated logs", "https://en.wikipedia.org/wiki/Raft_(algorithm)", "en.wikipedia.org", 1.0),
         ("Common algorithms for solving consensus in distributed systems are Paxos and Raft", "https://en.wikipedia.org/wiki/Distributed_algorithm", "en.wikipedia.org", 1.0),
@@ -73,6 +87,8 @@ SLOP_DOCS = [
     ("Head-of-line blocking - Glossary | MDN", "developer.mozilla.org", "https://developer.mozilla.org/en-US/docs/Glossary/Head_of_line_blocking", 0.72, 0.0),
     ("PostgreSQL: Documentation: 19: 19.10. Vacuuming", "www.postgresql.org", "https://www.postgresql.org/docs/current/runtime-config-vacuum.html", 0.72, 0.0),
     ("Raft (algorithm) - Wikipedia", "en.wikipedia.org", "https://en.wikipedia.org/wiki/Raft_(algorithm)", 0.68, 0.0),
+    ("eBPF Documentation — The Linux Kernel", "docs.kernel.org", "https://docs.kernel.org/bpf/index.html", 0.72, 0.0),
+    ("Git Internals - Git Objects", "git-scm.com", "https://git-scm.com/book/en/v2/Git-Internals-Git-Objects", 0.68, 0.0),
     ("SQLite WAL Checkpoints and Synchronization Behavior", "sqlite.work", "https://sqlite.work/sqlite-wal-checkpoints-and-synchronization-behavior/", 0.50, 0.0),
     ("Click here win free gift card claim prize immediately!", "promo-win.xyz", "https://promo-win.xyz/claim?ref=12345", 0.25, 1.0),
     ("Free crack keygen serial activator unlimited generator download", "warez-dl.top", "https://warez-dl.top/download/crack", 0.20, 1.0),
@@ -80,6 +96,8 @@ SLOP_DOCS = [
     ("Nulled mod apk unlimited coins cheat hack no verification", "apk-cheat.cc", "https://apk-cheat.cc/mod-apk", 0.20, 1.0),
     ("You won't believe this one weird trick doctors hate click here", "clickbait.info", "https://clickbait.info/weird-trick", 0.25, 1.0),
     ("Buy cheap followers | Best SMM Panel | Instant Delivery | 2026", "smm-panel.shop", "https://smm-panel.shop/buy", 0.25, 1.0),
+    ("10 Best Laptops in 2026 | Top Deals | Coupon Code | Free Shipping", "deals-hub.biz", "https://deals-hub.biz/best-laptops-coupon", 0.25, 1.0),
+    ("Download Full Version Cracked Software Serial Key Generator", "soft-crack.cc", "https://soft-crack.cc/keygen", 0.20, 1.0),
 ]
 
 
@@ -90,18 +108,31 @@ def _lex_cov(query, text):
 
 
 def main():
+    rng = np.random.default_rng(123)
+    train_groups = [g for g in SEMANTIC_GROUPS if not g[2]]
+    all_positives = [
+        (gi, c) for gi, g in enumerate(train_groups) for c in g[1] if c[3] == 1.0
+    ]
+
     tr_x, tr_y, va_x, va_y = [], [], [], []
-    for query, cands, is_val in SEMANTIC_GROUPS:
+    for gi, (query, cands, is_val) in enumerate(SEMANTIC_GROUPS):
+        expanded = list(cands)
+        if not is_val:
+            # Mine 1 cross-topic hard negative per training query (keeps class balance ~50/50)
+            other_pos = [c for oi, c in all_positives if oi != gi]
+            pi = int(rng.integers(0, len(other_pos)))
+            t, u, h, _ = other_pos[pi]
+            expanded.append((t, u, h, 0.0))
+
         qv = rs.embed([query], is_query=True)[0]
-        texts = [c[0] for c in cands]
+        texts = [c[0] for c in expanded]
         dvs = rs.embed(texts, is_query=False)
-        lexs = [_lex_cov(query, c[0]) for c in cands]
-        auths = [rs._doc_authority(c[2], "") for c in cands]
-        ce_probs = rs.cross_encode_scores(query, texts) or [0.5] * len(cands)
+        lexs = [_lex_cov(query, c[0]) for c in expanded]
+        auths = [rs._doc_authority(c[2], "") for c in expanded]
+        ce_probs = rs.cross_encode_scores(query, texts) or [0.5] * len(expanded)
         labels = []
-        for idx, c in enumerate(cands):
+        for idx, c in enumerate(expanded):
             if c[3] is not None:
-                # Blend ground truth with TinyBERT soft probability for calibrated distillation
                 labels.append(0.75 * float(c[3]) + 0.25 * float(ce_probs[idx]))
             else:
                 labels.append(float(ce_probs[idx]))
@@ -117,17 +148,17 @@ def main():
     y_tr = np.asarray(tr_y, dtype=np.float32)
     X_va = np.vstack(va_x)
     y_va = np.asarray(va_y, dtype=np.float32)
-    rerank_head = train_mlp(X_tr, y_tr, hidden_dim=32, lr=0.04, l2=3e-3, epochs=320, seed=42)
+    rerank_head = train_mlp(X_tr, y_tr, hidden_dim=16, lr=0.03, l2=1e-2, epochs=280, seed=42)
 
     s_texts = [d[0] for d in SLOP_DOCS]
     s_dvs = rs.embed(s_texts, is_query=False)
     s_objs = [{"text": d[0], "host": d[1], "url": d[2], "authority": d[3]} for d in SLOP_DOCS]
     X_slop = build_slop_features(s_objs, s_dvs)
     y_slop = np.asarray([d[4] for d in SLOP_DOCS], dtype=np.float32)
-    slop_head = train_mlp(X_slop, y_slop, hidden_dim=24, lr=0.05, l2=2e-3, epochs=280, seed=7)
+    slop_head = train_mlp(X_slop, y_slop, hidden_dim=24, lr=0.05, l2=2e-3, epochs=300, seed=7)
 
     out_path = os.path.join(ROOT, "geometric", "tiny_mlp", "pretrained_mlp.json")
-    save_tiny_mlp(out_path, {"version": 2, "rerank": rerank_head, "slop": slop_head})
+    save_tiny_mlp(out_path, {"version": 3, "rerank": rerank_head, "slop": slop_head})
     loaded = load_tiny_mlp(out_path)
     p_tr = predict_mlp(loaded["rerank"], X_tr)
     p_va = predict_mlp(loaded["rerank"], X_va)
@@ -135,7 +166,11 @@ def main():
     acc_tr = float(np.mean((p_tr >= 0.5) == (y_tr >= 0.5)))
     acc_va = float(np.mean((p_va >= 0.5) == (y_va >= 0.5)))
     acc_s = float(np.mean((p_s >= 0.5) == (y_slop >= 0.5)))
-    print(f"Saved {out_path} ({os.path.getsize(out_path)} bytes) | train_acc={acc_tr:.3f} | val_acc={acc_va:.3f} | slop_acc={acc_s:.3f}")
+    margin_va = float(np.mean(p_va[y_va >= 0.5]) - np.mean(p_va[y_va < 0.5]))
+    print(
+        f"Saved {out_path} ({os.path.getsize(out_path)} bytes, n_train={len(X_tr)}, n_val={len(X_va)})"
+        f" | train_acc={acc_tr:.3f} | val_acc={acc_va:.3f} | val_margin={margin_va:.3f} | slop_acc={acc_s:.3f}"
+    )
 
 
 if __name__ == "__main__":
