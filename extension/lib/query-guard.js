@@ -1042,19 +1042,20 @@ export function officialDomainBoost(host, url) {
   if (OFFICIAL_TLD_RE.test(h)) return 0.65;
   if (IGO_HOST_RE.test(h)) return 0.65;
   if (url && SCHOLARLY_PATH_RE.test(String(url))) return 0.45;
-  if (/^(?:docs|developer|developers|api|data|open|man\d*)\./i.test(h)) return 0.35;
+  if (/^(?:doc|docs|developer|developers|api|data|open|man\d*)\./i.test(h)) return 0.35;
   const reg = registrableDomain(h);
   const regBase = domainBrandBase(reg);
-  if (/\.(?:dev|org)$/i.test(reg) && regBase && !regBase.includes('-') && regBase.length <= 16) {
+  const hyphens = (regBase.match(/-/g) || []).length;
+  if (/\.(?:dev|org)$/i.test(reg) && regBase && hyphens <= 1 && regBase.length <= 16) {
     if (url) {
       try {
         const p = new URL(String(url)).pathname;
-        if (/^\/(?:docs?|reference|manual|guides?|api)(?:\/|$)/i.test(p)) return 0.35;
+        if (/^\/(?:docs?|book|reference|manual|guides?|api)(?:\/|$)/i.test(p)) return 0.35;
       } catch (e) { /* ignore */ }
     }
-    return 0.25;
+    return hyphens === 0 ? 0.25 : 0;
   }
-  if (/\.(?:com|io|sh)$/i.test(reg) && regBase && !regBase.includes('-') && regBase.length <= 14 && url) {
+  if (/\.(?:com|io|sh)$/i.test(reg) && regBase && hyphens === 0 && regBase.length <= 14 && url) {
     try {
       const p = new URL(String(url)).pathname;
       if (/^\/(?:docs?|reference|manual|guides?|api)(?:\/|$)/i.test(p)) return 0.35;
@@ -1258,6 +1259,8 @@ export function rankPrimaryResults(query, results, maxResults, options) {
         if (ageDays > freshWinDays * 2) freshnessMismatchPenalty = -1.25;
         else if (ageDays > freshWinDays) freshnessMismatchPenalty = -0.70;
       }
+    } else if (options && options.newsMode && (reqFresh === 'day' || reqFresh === 'week') && !r.date) {
+      freshnessMismatchPenalty = -0.25;
     }
     // Evidence-based demotions: hosts that recently yielded nothing when
     // actually fetched (login shells, bait pages) sink below unproven results.
@@ -1281,12 +1284,12 @@ export function rankPrimaryResults(query, results, maxResults, options) {
     }
     const shellPenalty = hostDemoted ? -0.8 : 0;
     let newsGuardPenalty = 0;
-    if (options && options.newsMode) {
-      if (weighted.length >= 3 && bodyCov < 0.5) newsGuardPenalty -= 0.65;
-      if (!/[^\u0000-\u024F]/.test(qLower)) {
-        const nonLatin = (fullHay.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}]/gu) || []).length;
-        if (nonLatin >= 6) newsGuardPenalty -= 1.1;
-      }
+    if (options && options.newsMode && weighted.length >= 3 && bodyCov < 0.5) {
+      newsGuardPenalty -= 0.65;
+    }
+    if (!siteFilter && !/[^\u0000-\u024F]/.test(qLower)) {
+      const nonLatin = (fullHay.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}]/gu) || []).length;
+      if (nonLatin >= 6) newsGuardPenalty -= (options && options.newsMode ? 1.1 : 0.85);
     }
     // Context tokens only reward overlap; missing context never penalizes.
     // 0.45 lets a fully context-matching result overtake the positional prior
