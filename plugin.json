@@ -6,8 +6,8 @@
     "zh": "Aurevena 搜索"
   },
   "description": {
-    "en": "Web, code, package, and paper search plus page/PDF/YouTube reading. Works standalone via public APIs or with local se-bridge (MiniLM/TinyBERT rerank, DDG/Bing, PDF, YouTube).",
-    "zh": "网页、代码、软件包与学术论文搜索及网页/PDF/YouTube 阅读。支持独立运行或连接本地 se-bridge（MiniLM/TinyBERT 重排、DDG/Bing、PDF、YouTube）。"
+    "en": "Web, code, and paper search plus page/PDF/YouTube reading.",
+    "zh": "网页、代码与学术搜索，支持网页/PDF/YouTube 阅读。"
   },
   "version": "1.33.9",
   "api": 1,

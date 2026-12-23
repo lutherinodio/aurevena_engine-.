@@ -201,6 +201,9 @@ class TestCuplivoStreamableHttp(unittest.TestCase):
             manifest = json.load(f)
         self.assertEqual(manifest["schema"], 1)
         self.assertEqual(manifest["runtime"], "js")
+        self.assertLessEqual(len(manifest["id"]), 64)
+        for desc in manifest["description"].values():
+            self.assertLessEqual(len(desc), 80)
         self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, manifest["entry"])))
         self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, manifest["icon"])))
         self.assertIn("tools", manifest["capabilities"])
