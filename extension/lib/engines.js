@@ -489,12 +489,12 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
   let shouldWidenFreshness = false;
   try {
     let info = null;
-    for (let i = 0; i < 48; i++) {
-      await sleep(250);
+    for (let i = 0; i < 65; i++) {
+      await sleep(150);
       try { info = await chrome.tabs.get(tab.id); } catch (e) { info = null; break; }
       if (info && info.status === 'complete') break;
     }
-    await sleep(_useFull ? 400 : 250);
+    await sleep(_useFull ? 150 : 100);
     if (!info) throw new Error('ddg: tab vanished before load');
     const extractOnce = async () => {
       const extractCap = Math.min(60, Math.max(1, Number((_opts && _opts.page) || 1)) * maxResults);
@@ -508,10 +508,10 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
     let payload = await extractOnce();
     let list = payload && Array.isArray(payload.results) ? payload.results : [];
     let pt = (payload && payload.pageTitle) || info.title || 'unknown';
-    const maxPolls = _useFull ? 8 : 1;
+    const maxPolls = _useFull ? 10 : 1;
     for (let p = 0; p < maxPolls && list.length === 0 && !/anomaly|captcha|robot|just a moment/i.test(pt); p++) {
       if (!_useFull && pt.trim() !== 'DuckDuckGo') break;
-      await sleep(_useFull ? 400 : 600);
+      await sleep(_useFull ? 250 : 400);
       payload = await extractOnce();
       list = payload && Array.isArray(payload.results) ? payload.results : [];
       pt = (payload && payload.pageTitle) || info.title || 'unknown';
@@ -857,12 +857,12 @@ async function _searchGoogleTab(query, maxResults, lang, freshness, page = 1) {
   let pt = 'Google Search';
   try {
     let info = null;
-    for (let i = 0; i < 48; i++) {
-      await sleep(250);
+    for (let i = 0; i < 65; i++) {
+      await sleep(150);
       try { info = await chrome.tabs.get(tab.id); } catch (e) { info = null; break; }
       if (info && info.status === 'complete') break;
     }
-    await sleep(450);
+    await sleep(150);
     if (!info) throw new Error('google: tab vanished before load');
     const extractOnce = async () => {
       const inj = await chrome.scripting.executeScript({
@@ -1649,7 +1649,7 @@ export async function searchNewsChain(query, maxResults, lang, engFilter, merge,
     if (compactNewsQ && compactNewsQ !== query) {
       const t1 = Date.now();
       try {
-        await sleep(300);
+        await sleep(100);
         let extraGoogle = await searchGoogleNews(compactNewsQ, newsPool, true, lang, freshness);
         if (extraGoogle.length === 0 && freshness) {
           extraGoogle = await searchGoogleNews(compactNewsQ, newsPool, true, lang, '');

@@ -822,7 +822,12 @@ def main():
         allow_reuse_address = True
         daemon_threads = True
 
+    def _prewarm():
+        with _rerank_lock:
+            ensure_rerank()
+
     server = BridgeHTTPServer(("127.0.0.1", PORT), Handler)
+    threading.Thread(target=_prewarm, daemon=True).start()
     print("se-bridge listening on http://127.0.0.1:%d (capabilities: %s)" % (
         PORT, ",".join(current_capabilities())
     ), flush=True)
