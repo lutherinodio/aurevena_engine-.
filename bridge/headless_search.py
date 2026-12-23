@@ -1,0 +1,632 @@
+#!/usr/bin/env python3
+"""Headless search and URL/PDF/YouTube reading helpers for standalone MCP use.
+
+Reuses se-bridge's SSRF-guarded HTTP fetcher, PDF/HTML/YouTube extractors,
+and local MiniLM/TinyBERT/tiny_mlp reranker without requiring a browser.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import urllib.parse
+import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(BASE_DIR)
+HAGEZI_PATH = os.path.join(REPO_ROOT, "extension", "data", "hagezi-multi.txt")
+
+_se_bridge_mod = None
+_hagezi_cache = None
+
+YOUTUBE_RE = re.compile(
+    r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([A-Za-z0-9_-]{11})"
+)
+URL_ONLY_RE = re.compile(r"^https?://\S+$", re.I)
+
+
+def get_se_bridge():
+    """Lazily load bridge/se-bridge without starting its HTTP server."""
+    global _se_bridge_mod
+    if _se_bridge_mod is None:
+        bridge_path = os.path.join(BASE_DIR, "se-bridge")
+        loader = importlib.machinery.SourceFileLoader("se_bridge", bridge_path)
+        spec = importlib.util.spec_from_loader("se_bridge", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        _se_bridge_mod = mod
+    return _se_bridge_mod
+
+
+def load_hagezi_set():
+    """Load optional HaGeZi domain blocklist into a lowercase set."""
+    global _hagezi_cache
+    if _hagezi_cache is not None:
+        return _hagezi_cache
+    domains = set()
+    if os.path.exists(HAGEZI_PATH):
+        with open(HAGEZI_PATH, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                s = line.strip().lower()
+                if s and not s.startswith("#"):
+                    domains.add(s)
+    _hagezi_cache = domains
+    return _hagezi_cache
+
+
+def load_distrust_set():
+    """Load host-only distrusted domains from ~/.search-engine/distrust.json."""
+    sb = get_se_bridge()
+    try:
+        with open(sb.DISTRUST_JSON, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return {k.strip().lower() for k in data.keys() if isinstance(k, str)}
+    except (OSError, ValueError):
+        pass
+    return set()
+
+
+def is_blocked_host(url, hagezi=None, distrust=None):
+    """Return True if url's hostname or any parent domain is blocklisted."""
+    host = (urllib.parse.urlparse(url).hostname or "").lower().rstrip(".")
+    if not host:
+        return True
+    hagezi = load_hagezi_set() if hagezi is None else hagezi
+    distrust = load_distrust_set() if distrust is None else distrust
+    parts = host.split(".")
+    for i in range(len(parts)):
+        sub = ".".join(parts[i:])
+        if sub in distrust or sub in hagezi:
+            return True
+    return False
+
+
+def _decode_ddg_href(href):
+    if not href:
+        return ""
+    if href.startswith("//"):
+        href = "https:" + href
+    parsed = urllib.parse.urlparse(href)
+    if "duckduckgo.com" in (parsed.hostname or "") and parsed.path.startswith("/l/"):
+        qs = urllib.parse.parse_qs(parsed.query)
+        uddg = qs.get("uddg")
+        if uddg:
+            return uddg[0]
+    return href if href.startswith(("http://", "https://")) else ""
+
+
+class _DDGHtmlParser(HTMLParser):
+    """Extract results from html.duckduckgo.com/html/ or lite.duckduckgo.com/lite/."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.results = []
+        self._in_title_a = False
+        self._in_snippet = False
+        self._cur_url = ""
+        self._cur_title = []
+        self._cur_snippet = []
+
+    def handle_starttag(self, tag, attrs):
+        attr = dict(attrs)
+        cls = attr.get("class", "")
+        if tag == "a" and ("result__a" in cls or "result-link" in cls):
+            url = _decode_ddg_href(attr.get("href", ""))
+            if url:
+                self._flush_pending()
+                self._in_title_a = True
+                self._cur_url = url
+                self._cur_title = []
+                self._cur_snippet = []
+        elif tag in ("a", "div", "td", "span") and ("result__snippet" in cls or "result-snippet" in cls):
+            if self._cur_url:
+                self._in_snippet = True
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._in_title_a:
+            self._in_title_a = False
+        elif self._in_snippet and tag in ("a", "div", "td", "span"):
+            self._in_snippet = False
+            self._flush_pending()
+
+    def handle_data(self, data):
+        if self._in_title_a:
+            self._cur_title.append(data)
+        elif self._in_snippet:
+            self._cur_snippet.append(data)
+
+    def _flush_pending(self):
+        if self._cur_url:
+            title = " ".join("".join(self._cur_title).split())
+            snippet = " ".join("".join(self._cur_snippet).split())
+            self.results.append({
+                "url": self._cur_url,
+                "title": title or self._cur_url,
+                "snippet": snippet,
+                "engine": "duckduckgo",
+            })
+            self._cur_url = ""
+            self._cur_title = []
+            self._cur_snippet = []
+
+    def close(self):
+        super().close()
+        self._flush_pending()
+
+
+def parse_ddg_html(html_text, max_results=10):
+    parser = _DDGHtmlParser()
+    parser.feed(html_text or "")
+    parser.close()
+    return parser.results[:max_results]
+
+
+def parse_bing_rss(xml_text, max_results=10):
+    root = ET.fromstring(xml_text)
+    out = []
+    for item in root.findall(".//item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        desc = (item.findtext("description") or "").strip()
+        if link.startswith(("http://", "https://")):
+            out.append({
+                "url": link,
+                "title": title or link,
+                "snippet": " ".join(desc.split()),
+                "engine": "bing-rss",
+            })
+        if len(out) >= max_results:
+            break
+    return out
+
+
+def _fetch_text(url, timeout=15, headers=None, max_bytes=2 * 1024 * 1024):
+    sb = get_se_bridge()
+    req_headers = {"Accept-Language": "en-US,en;q=0.9"}
+    if headers:
+        req_headers.update(headers)
+    final_url, status, hdrs, data = sb.ssrf_safe_fetch(
+        url, headers=req_headers, timeout=timeout, max_bytes=max_bytes
+    )
+    return final_url, status, hdrs, data.decode("utf-8", "replace")
+
+
+def search_duckduckgo(query, max_results=10, freshness=None, news=False):
+    params = {"q": query}
+    df_map = {"day": "d", "week": "w", "month": "m", "year": "y"}
+    if freshness in df_map:
+        params["df"] = df_map[freshness]
+    if news:
+        params["iar"] = "news"
+    qs = urllib.parse.urlencode(params)
+    for base in ("https://html.duckduckgo.com/html/?", "https://lite.duckduckgo.com/lite/?"):
+        try:
+            _, status, _, body = _fetch_text(base + qs, timeout=12)
+            if status == 200:
+                hits = parse_ddg_html(body, max_results=max_results)
+                if hits:
+                    return hits, None
+        except Exception as e:
+            last_err = str(e)
+            continue
+        last_err = f"duckduckgo HTTP {status}"
+    return [], last_err
+
+
+def search_bing_rss(query, max_results=10):
+    url = "https://www.bing.com/search?" + urllib.parse.urlencode({"q": query, "format": "rss", "count": max_results})
+    try:
+        _, status, _, body = _fetch_text(url, timeout=12)
+        if status != 200:
+            return [], f"bing-rss HTTP {status}"
+        return parse_bing_rss(body, max_results=max_results), None
+    except Exception as e:
+        return [], str(e)
+
+
+def search_wikipedia(query, max_results=10, lang="en"):
+    lang = re.sub(r"[^a-zA-Z-]", "", lang or "en")[:8] or "en"
+    url = f"https://{lang}.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+        "action": "query",
+        "list": "search",
+        "srsearch": query,
+        "srlimit": min(max_results, 20),
+        "format": "json",
+    })
+    try:
+        _, status, _, body = _fetch_text(url, timeout=12)
+        if status != 200:
+            return [], f"wikipedia HTTP {status}"
+        data = json.loads(body)
+        hits = []
+        for item in data.get("query", {}).get("search", []):
+            title = item.get("title", "")
+            snippet = re.sub(r"<[^>]+>", "", item.get("snippet", ""))
+            page_url = f"https://{lang}.wikipedia.org/wiki/" + urllib.parse.quote(title.replace(" ", "_"))
+            hits.append({"url": page_url, "title": title, "snippet": " ".join(snippet.split()), "engine": "wikipedia"})
+        return hits[:max_results], None
+    except Exception as e:
+        return [], str(e)
+
+
+def search_arxiv(query, max_results=10):
+    url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
+        "search_query": f"all:{query}",
+        "start": 0,
+        "max_results": min(max_results, 20),
+    })
+    try:
+        _, status, _, body = _fetch_text(url, timeout=15)
+        if status != 200:
+            return [], f"arxiv HTTP {status}"
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        root = ET.fromstring(body)
+        hits = []
+        for entry in root.findall("atom:entry", ns):
+            title = " ".join((entry.findtext("atom:title", "", ns) or "").split())
+            summary = " ".join((entry.findtext("atom:summary", "", ns) or "").split())
+            link = (entry.findtext("atom:id", "", ns) or "").strip()
+            if link:
+                hits.append({"url": link, "title": title or link, "snippet": summary[:400], "engine": "arxiv"})
+        return hits[:max_results], None
+    except Exception as e:
+        return [], str(e)
+
+
+def search_github(query, max_results=10):
+    url = "https://api.github.com/search/repositories?" + urllib.parse.urlencode({
+        "q": query,
+        "per_page": min(max_results, 20),
+    })
+    try:
+        _, status, _, body = _fetch_text(url, timeout=12, headers={"Accept": "application/vnd.github+json"})
+        if status != 200:
+            return [], f"github HTTP {status}"
+        data = json.loads(body)
+        hits = []
+        for repo in data.get("items", []):
+            hits.append({
+                "url": repo.get("html_url", ""),
+                "title": repo.get("full_name", ""),
+                "snippet": (repo.get("description") or "")[:300],
+                "engine": "github",
+            })
+        return [h for h in hits if h["url"]][:max_results], None
+    except Exception as e:
+        return [], str(e)
+
+
+def search_npm(query, max_results=10):
+    url = "https://registry.npmjs.org/-/v1/search?" + urllib.parse.urlencode({
+        "text": query,
+        "size": min(max_results, 20),
+    })
+    try:
+        _, status, _, body = _fetch_text(url, timeout=12)
+        if status != 200:
+            return [], f"npm HTTP {status}"
+        data = json.loads(body)
+        hits = []
+        for obj in data.get("objects", []):
+            pkg = obj.get("package") or {}
+            pkg_url = (pkg.get("links") or {}).get("npm") or ""
+            if pkg_url:
+                hits.append({
+                    "url": pkg_url,
+                    "title": f"{pkg.get('name', '')}@{pkg.get('version', '')}",
+                    "snippet": (pkg.get("description") or "")[:300],
+                    "engine": "npm",
+                })
+        return hits[:max_results], None
+    except Exception as e:
+        return [], str(e)
+
+
+def search_hn(query, max_results=10):
+    url = "https://hn.algolia.com/api/v1/search?" + urllib.parse.urlencode({
+        "query": query,
+        "hitsPerPage": min(max_results, 20),
+    })
+    try:
+        _, status, _, body = _fetch_text(url, timeout=12)
+        if status != 200:
+            return [], f"hacker-news HTTP {status}"
+        data = json.loads(body)
+        hits = []
+        for h in data.get("hits", []):
+            target = h.get("url") or f"https://news.ycombinator.com/item?id={h.get('objectID', '')}"
+            hits.append({
+                "url": target,
+                "title": h.get("title") or target,
+                "snippet": f"HN points={h.get('points', 0)} comments={h.get('num_comments', 0)}",
+                "engine": "hacker-news",
+            })
+        return hits[:max_results], None
+    except Exception as e:
+        return [], str(e)
+
+
+def search_openalex(query, max_results=10):
+    url = "https://api.openalex.org/works?" + urllib.parse.urlencode({
+        "search": query,
+        "per-page": min(max_results, 20),
+    })
+    try:
+        _, status, _, body = _fetch_text(url, timeout=12)
+        if status != 200:
+            return [], f"openalex HTTP {status}"
+        data = json.loads(body)
+        hits = []
+        for w in data.get("results", []):
+            target = w.get("doi") or w.get("id") or ""
+            if target:
+                hits.append({
+                    "url": target,
+                    "title": w.get("title") or target,
+                    "snippet": f"OpenAlex year={w.get('publication_year', '')} cited_by={w.get('cited_by_count', 0)}",
+                    "engine": "openalex",
+                })
+        return hits[:max_results], None
+    except Exception as e:
+        return [], str(e)
+
+
+def search_stackexchange(query, max_results=10):
+    url = "https://api.stackexchange.com/2.3/search/advanced?" + urllib.parse.urlencode({
+        "order": "desc",
+        "sort": "relevance",
+        "q": query,
+        "site": "stackoverflow",
+        "pagesize": min(max_results, 20),
+    })
+    try:
+        _, status, _, body = _fetch_text(url, timeout=12)
+        if status != 200:
+            return [], f"stackexchange HTTP {status}"
+        data = json.loads(body)
+        hits = []
+        for item in data.get("items", []):
+            link = item.get("link") or ""
+            if link:
+                hits.append({
+                    "url": link,
+                    "title": item.get("title") or link,
+                    "snippet": f"score={item.get('score', 0)} answers={item.get('answer_count', 0)}",
+                    "engine": "stackexchange",
+                })
+        return hits[:max_results], None
+    except Exception as e:
+        return [], str(e)
+
+
+def rrf_merge(lists, max_results=10, k=60):
+    """Reciprocal Rank Fusion across engine result lists, deduplicated by URL."""
+    scores = {}
+    items = {}
+    for lst in lists:
+        for idx, item in enumerate(lst):
+            url = item.get("url", "")
+            if not url:
+                continue
+            scores[url] = scores.get(url, 0.0) + 1.0 / (k + idx + 1)
+            if url not in items:
+                items[url] = dict(item)
+    ranked = sorted(items.values(), key=lambda x: scores[x["url"]], reverse=True)
+    return ranked[:max_results]
+
+
+def _maybe_rerank(query, results):
+    """Apply se-bridge neural/geometric reranker when models are installed."""
+    if len(results) < 2:
+        return results
+    sb = get_se_bridge()
+    if "rerank" not in sb.current_capabilities():
+        return results
+    cands = [f"{r.get('title', '')} — {r.get('snippet', '')}"[:800] for r in results[:32]]
+    docs = [
+        {
+            "url": r.get("url", "")[:300],
+            "host": (urllib.parse.urlparse(r.get("url", "")).hostname or "")[:120],
+            "source_engine": r.get("engine", "")[:40],
+        }
+        for r in results[:32]
+    ]
+    resp = sb.rerank_task({"query": query[:500], "candidates": cands, "docs": docs})
+    scores = resp.get("scores") if isinstance(resp, dict) else None
+    if not isinstance(scores, list) or len(scores) != len(cands):
+        return results
+    head = [r for _, r in sorted(zip(scores, results[:len(cands)]), key=lambda p: p[0], reverse=True)]
+    return head + results[len(cands):]
+
+
+def headless_read_one(url, query="", max_chars=8000, offset=0, distill=False):
+    """Fetch and extract a single web page, PDF, or YouTube transcript."""
+    sb = get_se_bridge()
+    url = str(url or "").strip()
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("invalid url: must start with http:// or https://")
+
+    yt_match = YOUTUBE_RE.search(url)
+    if yt_match:
+        out = sb.youtube_transcript(yt_match.group(1))
+        text = out.get("transcript", "")
+        title = f"YouTube transcript ({yt_match.group(1)})"
+        kind = "youtube"
+    elif urllib.parse.urlparse(url).path.lower().endswith(".pdf"):
+        out = sb.fetch_pdf_text(url)
+        text = out.get("text", "")
+        title = out.get("title") or url
+        kind = "pdf"
+    else:
+        out = sb.fetch_http_text(url, timeout=15)
+        text = out.get("text", "")
+        title = out.get("title") or url
+        kind = "html"
+
+    if distill and query and len(text) >= 500 and "rerank" in sb.current_capabilities():
+        budget = max_chars if max_chars > 0 else 4000
+        resp = sb.rerank_task({"task": "distill", "query": query[:500], "text": text[:80000], "budget_chars": budget})
+        if isinstance(resp, dict) and isinstance(resp.get("distilled"), str):
+            text = resp["distilled"]
+
+    total_chars = len(text)
+    off = max(0, int(offset or 0))
+    if max_chars and max_chars > 0:
+        sliced = text[off:off + max_chars]
+        next_offset = off + len(sliced) if (off + len(sliced)) < total_chars else None
+    else:
+        sliced = text[off:]
+        next_offset = None
+
+    return {
+        "url": out.get("url", url) if isinstance(out, dict) else url,
+        "title": title,
+        "kind": kind,
+        "text": sliced,
+        "total_chars": total_chars,
+        "offset": off,
+        "next_offset": next_offset,
+        "untrusted": True,
+    }
+
+
+def headless_read(args):
+    """Handle `read` tool arguments in standalone headless mode."""
+    urls = args.get("urls") or ([] if not args.get("url") else [args.get("url")])
+    if not isinstance(urls, list) or not urls:
+        raise ValueError("urls (non-empty list) or url is required")
+    urls = [str(u).strip() for u in urls[:12]]
+    query = str(args.get("query") or "")
+    max_chars = int(args.get("max_chars", 8000))
+    offset = int(args.get("offset", 0))
+    distill = bool(args.get("distill", False))
+    fmt = str(args.get("format", "readable"))
+
+    docs = []
+    for u in urls:
+        try:
+            docs.append(headless_read_one(u, query=query, max_chars=max_chars, offset=offset, distill=distill))
+        except Exception as e:
+            docs.append({"url": u, "error": str(e), "untrusted": True})
+
+    if fmt == "auto":
+        return {"ok": True, "documents": docs}
+
+    blocks = []
+    for d in docs:
+        if "error" in d:
+            blocks.append(f"## {d['url']}\nError: {d['error']}")
+            continue
+        meta = f"(kind={d['kind']}, chars={len(d['text'])}/{d['total_chars']}"
+        if d["next_offset"] is not None:
+            meta += f", next_offset={d['next_offset']}"
+        meta += ")"
+        blocks.append(f"## {d['title']}\nURL: {d['url']} {meta}\n\n{d['text']}")
+    return "\n\n---\n\n".join(blocks)
+
+
+def headless_scout(args):
+    """Handle `scout` tool arguments in standalone headless mode."""
+    query = str(args.get("query") or "").strip()
+    if len(query) < 2 or len(query) > 400:
+        raise ValueError("query must be 2-400 characters")
+    if URL_ONLY_RE.match(query):
+        raise ValueError("query must be search terms, not a raw URL (use read)")
+
+    max_results = max(1, min(int(args.get("max_results", 10)), 20))
+    engines = args.get("engines")
+    exclude = set(args.get("exclude_engines") or [])
+    freshness = args.get("freshness")
+    news = bool(args.get("news", False))
+    merge = bool(args.get("merge", False))
+    lang = str(args.get("lang") or "en")
+    fetch_top = max(0, min(int(args.get("fetch_top", 0)), 5))
+    content_chars = int(args.get("content_chars", 4000))
+    fmt = str(args.get("format", "readable"))
+
+    engine_map = {
+        "duckduckgo": lambda: search_duckduckgo(query, max_results, freshness=freshness, news=news),
+        "bing-rss": lambda: search_bing_rss(query, max_results),
+        "wikipedia": lambda: search_wikipedia(query, max_results, lang=lang),
+        "arxiv": lambda: search_arxiv(query, max_results),
+        "github": lambda: search_github(query, max_results),
+        "npm": lambda: search_npm(query, max_results),
+        "hacker-news": lambda: search_hn(query, max_results),
+        "openalex": lambda: search_openalex(query, max_results),
+        "stackexchange": lambda: search_stackexchange(query, max_results),
+    }
+
+    lists = []
+    errors = {}
+    if isinstance(engines, list) and engines:
+        targets = [e for e in engines if e in engine_map and e not in exclude]
+        if not targets:
+            raise ValueError("no supported engines selected")
+        for name in targets:
+            hits, err = engine_map[name]()
+            if hits:
+                lists.append(hits)
+            if err:
+                errors[name] = err
+    else:
+        if "duckduckgo" not in exclude:
+            hits, err = engine_map["duckduckgo"]()
+            if hits:
+                lists.append(hits)
+            if err:
+                errors["duckduckgo"] = err
+        if (merge or not lists) and "bing-rss" not in exclude:
+            hits, err = engine_map["bing-rss"]()
+            if hits:
+                lists.append(hits)
+            if err:
+                errors["bing-rss"] = err
+        if merge and "wikipedia" not in exclude:
+            hits, err = engine_map["wikipedia"]()
+            if hits:
+                lists.append(hits)
+            if err:
+                errors["wikipedia"] = err
+
+    merged = rrf_merge(lists, max_results=max_results * 2) if lists else []
+    hagezi = load_hagezi_set()
+    distrust = load_distrust_set()
+    filtered = [r for r in merged if not is_blocked_host(r["url"], hagezi=hagezi, distrust=distrust)]
+    ranked = _maybe_rerank(query, filtered)[:max_results]
+
+    inline_docs = []
+    if fetch_top > 0 and ranked:
+        for r in ranked[:fetch_top]:
+            try:
+                inline_docs.append(headless_read_one(r["url"], query=query, max_chars=content_chars))
+            except Exception as e:
+                inline_docs.append({"url": r["url"], "error": str(e), "untrusted": True})
+
+    if fmt == "auto":
+        return {
+            "ok": True,
+            "query": query,
+            "results": ranked,
+            "inline_reads": inline_docs,
+            "engine_errors": errors,
+        }
+
+    lines = [f"# Search: {query}", ""]
+    if not ranked:
+        lines.append("No results returned.")
+    for i, r in enumerate(ranked, 1):
+        lines.append(f"{i}. [{r['title']}]({r['url']}) ({r.get('engine', '')})")
+        if r.get("snippet"):
+            lines.append(f"   {r['snippet']}")
+    if errors:
+        lines.extend(["", "Engine notes: " + "; ".join(f"{k}: {v}" for k, v in errors.items())])
+    if inline_docs:
+        lines.extend(["", "## Inline Extracts"])
+        for d in inline_docs:
+            if "error" in d:
+                lines.append(f"### {d['url']}\nError: {d['error']}")
+            else:
+                lines.append(f"### {d['title']}\nURL: {d['url']}\n\n{d['text']}")
+    return "\n".join(lines)

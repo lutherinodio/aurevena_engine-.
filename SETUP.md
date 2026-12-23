@@ -64,7 +64,22 @@ Security guarantees:
   - For a custom fork/mirror: run `./scripts/fork-setup.sh <owner/repo> [plugin-id] [plugin-name]` to update `extension/manifest.json`, `antigem-plugins.json`, `bridge/se-bridge`, and `extension/worker.js`.
   - Run `./scripts/setup.sh` first so `extension/data/hagezi-multi.txt` is present, package cleanly via `./scripts/package-extension.sh`, install via **App plugins -> Add ZIP** (or add your fork URL under **Repositories**), toggle **On**, and enable it in **MCP settings**.
 
-## 5. Host-Only Owner Management (Never Exposed to MCP Agents)
+## 5. Run as Standalone MCP Server (Non-AntiGem Hosts)
+
+For MCP hosts outside AntiGem (Claude Desktop, Cursor, Windsurf, OpenCode, etc.), run [`bridge/mcp_server.py`](bridge/mcp_server.py) over stdio. It exposes headless `scout`, `read`, `rerank`, `embed`, and `dispatch` using `se-bridge`'s SSRF-safe fetcher, PDF/YouTube extractors, HaGeZi/distrust filtering, and local `MiniLM`/`TinyBERT`/`tiny_mlp` models (when downloaded via `./scripts/setup.sh`):
+
+```json
+{
+  "mcpServers": {
+    "aurevena-search": {
+      "command": "python3",
+      "args": ["/ABS/PATH/TO/aurevena_engine-./bridge/mcp_server.py"]
+    }
+  }
+}
+```
+
+## 6. Host-Only Owner Management (Never Exposed to MCP Agents)
 
 ```bash
 # Enable topic control (allow/block lists or custom SetFit topic heads)
@@ -77,7 +92,7 @@ python3 bridge/se-bridge --trust-set spam.example "reported SEO farm"
 python3 bridge/se-bridge --trust-restore spam.example
 ```
 
-## 6. `dispatch` -> GitHub Issues
+## 7. `dispatch` -> GitHub Issues
 
 - When `gh` CLI is authenticated and `issue_submit: true` in `bridge.json`, `dispatch` sanitizes `@mentions` and token strings, rate-limits (`<= 5/hr`), and submits a GitHub Issue via `gh issue create`.
 - When `gh` is unauthenticated or `se-bridge` is offline, `dispatch` returns a pre-filled `https://github.com/<issue_repo>/issues/new?...` URL — no GitHub tokens ship with the extension.
