@@ -133,5 +133,61 @@ class TestHeadlessSearch(unittest.TestCase):
             self.assertEqual(yt_out["documents"][0]["text"], "hello world")
 
 
+class TestCuplivoStreamableHttp(unittest.TestCase):
+    def test_http_mcp_endpoint_and_cuplivo_config(self):
+        import io
+        from http.server import ThreadingHTTPServer
+        import threading
+        import urllib.request
+        import urllib.error
+
+        sb = hs.get_se_bridge()
+        old_tok = sb.TOKEN
+        sb.TOKEN = "test-cuplivo-token"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), sb.Handler)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            base = f"http://127.0.0.1:{port}/mcp"
+            # 401 without bearer token
+            req_unauth = urllib.request.Request(base, data=b'{"jsonrpc":"2.0","id":1,"method":"ping"}', method="POST")
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req_unauth, timeout=5)
+            self.assertEqual(ctx.exception.code, 401)
+
+            # 200 initialize with bearer token
+            headers = {"Authorization": "Bearer test-cuplivo-token", "Content-Type": "application/json"}
+            req_init = urllib.request.Request(
+                base,
+                data=b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}',
+                headers=headers,
+                method="POST",
+            )
+            with urllib.request.urlopen(req_init, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                body = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(body["result"]["serverInfo"]["name"], "aurevena-search")
+
+            # 202 on notification
+            req_notif = urllib.request.Request(
+                base,
+                data=b'{"jsonrpc":"2.0","method":"notifications/initialized"}',
+                headers=headers,
+                method="POST",
+            )
+            with urllib.request.urlopen(req_notif, timeout=5) as resp:
+                self.assertEqual(resp.status, 202)
+
+            # 204 on DELETE
+            req_del = urllib.request.Request(base, headers={"Authorization": "Bearer test-cuplivo-token"}, method="DELETE")
+            with urllib.request.urlopen(req_del, timeout=5) as resp:
+                self.assertEqual(resp.status, 204)
+        finally:
+            sb.TOKEN = old_tok
+            server.shutdown()
+            server.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

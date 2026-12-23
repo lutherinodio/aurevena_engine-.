@@ -30,6 +30,11 @@ def get_se_bridge():
     """Lazily load bridge/se-bridge without starting its HTTP server."""
     global _se_bridge_mod
     if _se_bridge_mod is None:
+        import sys
+        main_mod = sys.modules.get("__main__")
+        if main_mod is not None and hasattr(main_mod, "ssrf_safe_fetch") and hasattr(main_mod, "rerank_task"):
+            _se_bridge_mod = main_mod
+            return _se_bridge_mod
         bridge_path = os.path.join(BASE_DIR, "se-bridge")
         loader = importlib.machinery.SourceFileLoader("se_bridge", bridge_path)
         spec = importlib.util.spec_from_loader("se_bridge", loader)

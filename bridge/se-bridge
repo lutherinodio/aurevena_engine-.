@@ -535,7 +535,7 @@ def youtube_transcript(video_id, lang):
 
 
 def current_capabilities():
-    caps = ["html_extract", "tls_fetch"]
+    caps = ["html_extract", "tls_fetch", "mcp"]
     if PdfReader is not None:
         caps.append("pdf")
     if YoutubeDL is not None:
@@ -585,7 +585,17 @@ class Handler(BaseHTTPRequestHandler):
             return None
 
     def do_GET(self):
-        if self.path.split("?")[0] != "/health":
+        path = self.path.split("?")[0]
+        if path == "/mcp":
+            if not self._authed():
+                self._send(401, {"error": "unauthorized"})
+                return
+            self.send_response(405)
+            self.send_header("Allow", "POST, DELETE")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path != "/health":
             self._send(404, {"error": "not found"})
             return
         if not self._authed():
@@ -593,12 +603,24 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(200, {"ok": True, "capabilities": current_capabilities()})
 
+    def do_DELETE(self):
+        if self.path.split("?")[0] != "/mcp":
+            self._send(404, {"error": "not found"})
+            return
+        if not self._authed():
+            self._send(401, {"error": "unauthorized"})
+            return
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_POST(self):
         if not self._authed():
             self._send(401, {"error": "unauthorized"})
             return
         path = self.path.split("?")[0]
-        data = self._read_json() or {}
+        raw_json = self._read_json()
+        data = raw_json if isinstance(raw_json, dict) else {}
         try:
             if path == "/fetch":
                 timeout = max(3, min(int(data.get("timeout", 15)), 25))
@@ -672,6 +694,29 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/issue":
                 out = submit_github_issue(data)
                 self._send(200, {"ok": True, **out})
+            elif path == "/mcp":
+                if BASE_DIR not in sys.path:
+                    sys.path.insert(0, BASE_DIR)
+                import mcp_server
+                if raw_json is None:
+                    self._send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+                    return
+                if isinstance(raw_json, list):
+                    resps = [r for r in (mcp_server.handle_message(m) for m in raw_json) if r is not None]
+                    if not resps:
+                        self.send_response(202)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                    else:
+                        self._send(200, resps)
+                else:
+                    resp = mcp_server.handle_message(raw_json)
+                    if resp is None:
+                        self.send_response(202)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                    else:
+                        self._send(200, resp)
             elif path == "/distill":
                 q = str(data.get("query", ""))
                 text = str(data.get("text", ""))
@@ -795,6 +840,24 @@ def _run_cli(args):
         print(json.dumps({"restored": dom}))
         return
 
+    if args.cuplivo_config:
+        cfg = _read_json_dict(BRIDGE_JSON)
+        tok = cfg.get("token") or TOKEN
+        if not tok:
+            raise SystemExit(f"no token: run {sys.argv[0]} --init first")
+        url = (cfg.get("url") or f"http://127.0.0.1:{PORT}").rstrip("/") + "/mcp"
+        out = {
+            "mcpServers": {
+                "aurevena-search": {
+                    "type": "streamableHttp",
+                    "url": url,
+                    "headers": {"Authorization": f"Bearer {tok}"},
+                }
+            }
+        }
+        print(json.dumps(out, indent=2))
+        return
+
 
 def main():
     parser = argparse.ArgumentParser(prog="se-bridge", add_help=True)
@@ -809,8 +872,9 @@ def main():
     parser.add_argument("--trust-set", help="Mark domain distrusted in ~/.search-engine/distrust.json")
     parser.add_argument("--reason", help="Reason for --trust-set")
     parser.add_argument("--trust-restore", help="Remove domain from ~/.search-engine/distrust.json")
+    parser.add_argument("--cuplivo-config", action="store_true", help="Print Cuplivo streamableHttp MCP JSON config")
     args = parser.parse_args()
-    if any([args.init is not None, args.topic_set, args.topic_fit, args.topic_clear is not None, args.trust_set, args.trust_restore]):
+    if any([args.init is not None, args.topic_set, args.topic_fit, args.topic_clear is not None, args.trust_set, args.trust_restore, args.cuplivo_config]):
         _run_cli(args)
         return
 
