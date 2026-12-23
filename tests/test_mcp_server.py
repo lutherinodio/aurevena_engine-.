@@ -118,8 +118,14 @@ class TestHeadlessSearch(unittest.TestCase):
 
     def test_read_pagination_and_youtube_routing(self):
         sb = hs.get_se_bridge()
-        with mock.patch.object(sb, "fetch_http_text", return_value={"url": "https://example.com", "title": "Ex", "text": "A" * 25}):
+        html_doc = f"<html><head><title>Ex</title></head><body><p>{'A' * 25}</p></body></html>"
+        with mock.patch.object(
+            sb,
+            "fetch_http_text",
+            return_value={"ok": True, "url": "https://example.com", "status": 200, "content_type": "text/html", "body": html_doc},
+        ):
             page1 = hs.headless_read({"url": "https://example.com", "max_chars": 10, "offset": 0, "format": "auto"})
+            self.assertEqual(page1["documents"][0]["title"], "Ex")
             self.assertEqual(page1["documents"][0]["text"], "A" * 10)
             self.assertEqual(page1["documents"][0]["next_offset"], 10)
             page2 = hs.headless_read({"url": "https://example.com", "max_chars": 20, "offset": 10, "format": "auto"})

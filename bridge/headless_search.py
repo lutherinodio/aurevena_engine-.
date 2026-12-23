@@ -555,8 +555,18 @@ def headless_read_one(url, query="", max_chars=8000, offset=0, distill=False):
         kind = "pdf"
     else:
         out = sb.fetch_http_text(url, timeout=15)
-        text = out.get("text", "")
-        title = out.get("title") or url
+        status = int(out.get("status") or 200)
+        if status >= 400:
+            raise RuntimeError(f"HTTP {status}")
+        body = out.get("body", "")
+        ctype = str(out.get("content_type") or "").lower()
+        if "html" in ctype or "<html" in body[:512].lower():
+            ext = sb.extract_html(body)
+            text = ext.get("text", "")
+            title = ext.get("title") or url
+        else:
+            text = body
+            title = url
         kind = "html"
 
     if distill and query and len(text) >= 500 and "rerank" in sb.current_capabilities():
