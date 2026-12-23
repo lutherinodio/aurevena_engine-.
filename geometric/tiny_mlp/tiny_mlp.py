@@ -4,7 +4,7 @@ import re
 import numpy as np
 
 EMBED_DIM = 384
-RERANK_IN_DIM = EMBED_DIM * 2 + 2  # [d_vec(384), q_vec * d_vec(384), lex_cov, authority]
+RERANK_IN_DIM = EMBED_DIM * 3 + 3  # [d_vec(384), q*d(384), |q-d|(384), cos_sim, lex_cov, authority]
 SLOP_IN_DIM = EMBED_DIM + 8        # [d_vec(384), 8 surface features]
 
 _PIPE_RE = re.compile(r"\s*[|•·—]\s*")
@@ -19,16 +19,18 @@ def _sigmoid(x):
 
 
 def build_rerank_features(q_vec, d_vecs, lexical_covs, authorities):
-    """Build [N, 770] interaction matrix for pairwise relevance scoring."""
+    """Build [N, 1155] Sentence-BERT-style semantic interaction matrix."""
     q = np.asarray(q_vec, dtype=np.float32).reshape(1, -1)
     d = np.asarray(d_vecs, dtype=np.float32)
     if d.ndim == 1:
         d = d.reshape(1, -1)
     n = d.shape[0]
     prod = d * q
+    diff = np.abs(d - q)
+    cos_sim = np.sum(prod, axis=1, keepdims=True)
     lex = np.asarray(lexical_covs, dtype=np.float32).reshape(n, 1)
     auth = np.asarray(authorities, dtype=np.float32).reshape(n, 1)
-    return np.hstack([d, prod, lex, auth])
+    return np.hstack([d, prod, diff, cos_sim, lex, auth])
 
 
 def build_slop_features(docs, d_vecs):
