@@ -30,9 +30,11 @@ try:
     from geometric.ngram_head.ngram_logreg import load_model as load_ngram_model
     from geometric.noise.noise_gate import DEFAULT_NOISE_PROTOS, build_noise_subspace, clean_and_attenuate
     from geometric.pipeline.rank_pipeline import rerank_candidates_geometric
+    from geometric.tiny_mlp import build_rerank_features, build_slop_features, load_tiny_mlp, predict_mlp
     HAS_GEOMETRIC = True
 except ImportError:
     HAS_GEOMETRIC = False
+    load_tiny_mlp = None
 
 
 def load_vocab():
@@ -365,7 +367,44 @@ def rerank_candidates(query, candidates, docs=None):
         base_scores = [float(s) for s in out["scores"]]
     ce_probs = cross_encode_scores(query, cands)
     if ce_probs and len(ce_probs) == len(base_scores):
-        return [round(0.65 * b + 0.35 * float(c), 4) for b, c in zip(base_scores, ce_probs)]
+        base_scores = [0.65 * b + 0.35 * float(c) for b, c in zip(base_scores, ce_probs)]
+
+    if HAS_GEOMETRIC and load_tiny_mlp is not None:
+        if "tiny_mlp" not in _GEO_CACHE:
+            mlp_obj = None
+            for _cand in (BASE_DIR, os.path.dirname(BASE_DIR)):
+                p = os.path.join(_cand, "geometric", "tiny_mlp", "pretrained_mlp.json")
+                if os.path.exists(p):
+                    try:
+                        mlp_obj = load_tiny_mlp(p)
+                    except (OSError, ValueError):
+                        mlp_obj = None
+                    break
+            _GEO_CACHE["tiny_mlp"] = mlp_obj
+        mlp_bundle = _GEO_CACHE.get("tiny_mlp")
+        if mlp_bundle:
+            q_terms = {t for t in basic_tokenize(str(query or "")) if len(t) >= 2}
+            lex_covs = []
+            auths = []
+            mlp_docs = []
+            for i, text in enumerate(cands):
+                meta = docs[i] if isinstance(docs, list) and i < len(docs) and isinstance(docs[i], dict) else {}
+                host = str(meta.get("host") or "")
+                url = str(meta.get("url") or "")
+                src_engine = str(meta.get("source_engine") or "")
+                auth = _doc_authority(host, src_engine)
+                auths.append(auth)
+                d_terms = set(basic_tokenize(text))
+                lex_covs.append(len(q_terms & d_terms) / max(1, len(q_terms)))
+                mlp_docs.append({"url": url, "host": host, "text": text, "authority": auth})
+            if mlp_bundle.get("rerank") is not None:
+                rx = build_rerank_features(q_vec, c_vecs, lex_covs, auths)
+                rp = predict_mlp(mlp_bundle["rerank"], rx)
+                base_scores = [b + 0.15 * float(p) for b, p in zip(base_scores, rp)]
+            if mlp_bundle.get("slop") is not None:
+                sx = build_slop_features(mlp_docs, c_vecs)
+                sp = predict_mlp(mlp_bundle["slop"], sx)
+                base_scores = [b - 0.25 * max(0.0, float(p) - 0.65) for b, p in zip(base_scores, sp)]
     return [round(b, 4) for b in base_scores]
 
 

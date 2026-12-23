@@ -262,6 +262,48 @@ class BridgeSecurityTests(unittest.TestCase):
                 self.assertEqual(len(blended), 2)
                 self.assertGreater(blended[0], blended[1])
 
+    def test_tiny_mlp_train_quantize_and_predict(self):
+        import tempfile
+        import numpy as np
+        from geometric.tiny_mlp import (
+            build_rerank_features,
+            build_slop_features,
+            load_tiny_mlp,
+            predict_mlp,
+            save_tiny_mlp,
+            train_mlp,
+        )
+
+        rng = np.random.default_rng(0)
+        q = np.ones(384, dtype=np.float32) / np.sqrt(384.0)
+        pos = np.tile(q, (6, 1))
+        neg = rng.normal(0, 0.05, size=(6, 384)).astype(np.float32)
+        d_vecs = np.vstack([pos, neg])
+        X = build_rerank_features(q, d_vecs, [0.9] * 6 + [0.05] * 6, [0.7] * 6 + [0.3] * 6)
+        y = np.array([1.0] * 6 + [0.0] * 6, dtype=np.float32)
+        head = train_mlp(X, y, hidden_dim=16, epochs=120, seed=1)
+
+        s_docs = [
+            {"text": "SQLite WAL official docs", "host": "sqlite.org", "url": "https://sqlite.org/wal.html", "authority": 0.72},
+            {"text": "Free crack keygen download click here!", "host": "warez.top", "url": "https://warez.top/crack", "authority": 0.2},
+        ]
+        sx = build_slop_features(s_docs, d_vecs[:2])
+        s_head = train_mlp(sx, np.array([0.0, 1.0], dtype=np.float32), hidden_dim=8, epochs=120, seed=2)
+
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            mlp_path = tf.name
+        try:
+            save_tiny_mlp(mlp_path, {"version": 1, "rerank": head, "slop": s_head})
+            loaded = load_tiny_mlp(mlp_path)
+            probs = predict_mlp(loaded["rerank"], X)
+            self.assertGreater(float(probs[:6].mean()), 0.85)
+            self.assertLess(float(probs[6:].mean()), 0.15)
+            s_probs = predict_mlp(loaded["slop"], sx)
+            self.assertLess(float(s_probs[0]), float(s_probs[1]))
+        finally:
+            if os.path.exists(mlp_path):
+                os.unlink(mlp_path)
+
     def test_handler_authed_handles_non_ascii_header(self):
         fake_handler = mock.MagicMock(spec=BRIDGE.Handler)
         fake_handler.headers = {"Authorization": "Bearer \u00e9clair"}
