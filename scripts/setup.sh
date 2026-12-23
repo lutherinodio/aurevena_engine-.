@@ -57,7 +57,7 @@ download_if_missing "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/${MI
 download_if_missing "https://huggingface.co/Xenova/ms-marco-TinyBERT-L-2-v2/resolve/${CE_REV}/onnx/model_quantized.onnx" "$CE_MODEL_DIR/model_quantized.onnx" "$CE_ONNX_SHA256"
 
 echo "[2/4] Ensuring HaGeZi Multi domain blocklist (~3.9 MB)..."
-download_if_missing "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/multi-onlydomains.txt" "$DATA_DIR/hagezi-multi.txt"
+download_if_missing "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/multi-onlydomains.txt" "$DATA_DIR/hagezi-multi.txt"
 
 echo "[3/4] Initializing host-only config (~/.search-engine/)..."
 python3 "$ROOT/bridge/se-bridge" --init "$REPO_SLUG"

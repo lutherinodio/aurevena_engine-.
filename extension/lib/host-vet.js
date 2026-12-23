@@ -1,7 +1,7 @@
 // In-extension HaGeZi domain vetting (eliminates bridge SPOF for /vet/hosts).
 // Loads the bundled 3.9 MB blocklist lazily into a Set and refreshes it in the
 // background every 24h without bloating chrome.storage.local JSON state.
-const HAGEZI_URL = 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/multi-onlydomains.txt';
+const HAGEZI_URL = 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/multi-onlydomains.txt';
 const REFRESH_INTERVAL_MS = 24 * 3600 * 1000;
 const REFRESH_RETRY_DELAY_MS = 5 * 60 * 1000;
 const MAX_BLOCKLIST_BYTES = 25 * 1024 * 1024;
