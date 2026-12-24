@@ -594,17 +594,95 @@ def headless_read_one(url, query="", max_chars=8000, offset=0, distill=False):
     }
 
 
+SUPPORTED_ENGINES = frozenset({
+    "duckduckgo", "bing-rss", "anysearch", "wikipedia", "arxiv",
+    "github", "npm", "hacker-news", "openalex", "stackexchange",
+})
+VALID_FORMATS = ("readable", "auto")
+VALID_FRESHNESS = ("day", "week", "month", "year")
+SCOUT_ALLOWED_KEYS = frozenset({
+    "query", "engines", "exclude_engines", "max_results", "freshness",
+    "news", "merge", "lang", "fetch_top", "content_chars", "format", "page", "context",
+})
+READ_ALLOWED_KEYS = frozenset({"url", "urls", "query", "max_chars", "offset", "distill", "format"})
+
+
+def _check_unknown_keys(args, allowed, tool_name):
+    if not isinstance(args, dict):
+        raise ValueError(f"invalid argument: {tool_name} arguments must be an object")
+    unknown = sorted(set(args.keys()) - allowed)
+    if unknown:
+        raise ValueError(f"invalid argument: unknown {tool_name} parameter(s): {', '.join(unknown)}")
+
+
+def _require_int_range(args, key, default, lo, hi):
+    if key not in args or args[key] is None:
+        return default
+    val = args[key]
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"invalid argument: {key} must be an integer between {lo} and {hi}")
+    if val < lo or val > hi:
+        raise ValueError(f"invalid argument: {key} must be between {lo} and {hi}")
+    return val
+
+
+def _require_bool(args, key, default=False):
+    if key not in args or args[key] is None:
+        return default
+    val = args[key]
+    if not isinstance(val, bool):
+        raise ValueError(f"invalid argument: {key} must be a boolean")
+    return val
+
+
+def _require_enum(args, key, allowed, default=None):
+    if key not in args or args[key] is None:
+        return default
+    val = args[key]
+    if not isinstance(val, str) or val not in allowed:
+        raise ValueError(f"invalid argument: {key} must be one of {', '.join(allowed)}")
+    return val
+
+
+def _validate_engine_list(args, key):
+    if key not in args or args[key] is None:
+        return None
+    val = args[key]
+    if not isinstance(val, list) or not all(isinstance(e, str) for e in val):
+        raise ValueError(f"invalid argument: {key} must be an array of engine names")
+    bad = [e for e in val if e not in SUPPORTED_ENGINES]
+    if bad:
+        raise ValueError(f"invalid argument: unsupported engine(s) in {key}: {', '.join(bad)}")
+    return val
+
+
 def headless_read(args):
     """Handle `read` tool arguments in standalone headless mode."""
-    urls = args.get("urls") or ([] if not args.get("url") else [args.get("url")])
-    if not isinstance(urls, list) or not urls:
-        raise ValueError("urls (non-empty list) or url is required")
-    urls = [str(u).strip() for u in urls[:12]]
-    query = str(args.get("query") or "")
-    max_chars = int(args.get("max_chars", 8000))
-    offset = int(args.get("offset", 0))
-    distill = bool(args.get("distill", False))
-    fmt = str(args.get("format", "readable"))
+    _check_unknown_keys(args, READ_ALLOWED_KEYS, "read")
+    raw_urls = args.get("urls")
+    raw_url = args.get("url")
+    if raw_urls is not None:
+        if not isinstance(raw_urls, list) or not raw_urls or len(raw_urls) > 12:
+            raise ValueError("invalid argument: urls must be a list of 1-12 URLs")
+        urls = [str(u).strip() if isinstance(u, str) else "" for u in raw_urls]
+    elif raw_url is not None:
+        if not isinstance(raw_url, str) or not raw_url.strip():
+            raise ValueError("invalid argument: url must be a non-empty http(s) URL")
+        urls = [raw_url.strip()]
+    else:
+        raise ValueError("invalid argument: urls (non-empty list) or url is required")
+    for u in urls:
+        if not u.startswith(("http://", "https://")):
+            raise ValueError("invalid argument: each url must start with http:// or https://")
+
+    raw_q = args.get("query")
+    if raw_q is not None and (not isinstance(raw_q, str) or len(raw_q) > 500):
+        raise ValueError("invalid argument: query must be a string <= 500 chars")
+    query = raw_q or ""
+    max_chars = _require_int_range(args, "max_chars", 8000, 0, 500000)
+    offset = _require_int_range(args, "offset", 0, 0, 5000000)
+    distill = _require_bool(args, "distill", False)
+    fmt = _require_enum(args, "format", VALID_FORMATS, "readable")
 
     docs = []
     for u in urls:
@@ -631,18 +709,25 @@ def headless_read(args):
 
 def headless_scout(args):
     """Handle `scout` tool arguments in standalone headless mode."""
-    query = validate_scout_query(args.get("query") or "")
+    _check_unknown_keys(args, SCOUT_ALLOWED_KEYS, "scout")
+    if not isinstance(args.get("query"), str):
+        raise ValueError("invalid argument: query must be a string")
+    query = validate_scout_query(args["query"])
 
-    max_results = max(1, min(int(args.get("max_results", 10)), 20))
-    engines = args.get("engines")
-    exclude = set(args.get("exclude_engines") or [])
-    freshness = args.get("freshness")
-    news = bool(args.get("news", False))
-    merge = bool(args.get("merge", False))
-    lang = str(args.get("lang") or "en")
-    fetch_top = max(0, min(int(args.get("fetch_top", 0)), 5))
-    content_chars = int(args.get("content_chars", 4000))
-    fmt = str(args.get("format", "readable"))
+    max_results = _require_int_range(args, "max_results", 10, 1, 20)
+    engines = _validate_engine_list(args, "engines")
+    exclude = set(_validate_engine_list(args, "exclude_engines") or [])
+    freshness = _require_enum(args, "freshness", VALID_FRESHNESS, None)
+    news = _require_bool(args, "news", False)
+    merge = _require_bool(args, "merge", False)
+    raw_lang = args.get("lang")
+    if raw_lang is not None and (not isinstance(raw_lang, str) or not (1 <= len(raw_lang.strip()) <= 8)):
+        raise ValueError("invalid argument: lang must be a 1-8 char string")
+    lang = (raw_lang or "en").strip()
+    fetch_top = _require_int_range(args, "fetch_top", 0, 0, 5)
+    content_chars = _require_int_range(args, "content_chars", 4000, 0, 500000)
+    fmt = _require_enum(args, "format", VALID_FORMATS, "readable")
+    _require_int_range(args, "page", 1, 1, 10)
 
     engine_map = {
         "duckduckgo": lambda: search_duckduckgo(query, max_results, freshness=freshness, news=news),

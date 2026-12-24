@@ -144,6 +144,30 @@ class TestHeadlessSearch(unittest.TestCase):
                 hs.validate_scout_query(bad)
         self.assertEqual(hs.validate_scout_query("python asyncio"), "python asyncio")
 
+        for bad_scout in (
+            {"query": "python asyncio", "format": "json"},
+            {"query": "python asyncio", "freshness": "decade"},
+            {"query": "python asyncio", "max_results": 99},
+            {"query": "python asyncio", "max_results": True},
+            {"query": "python asyncio", "engines": ["bogus"]},
+            {"query": "python asyncio", "bogus_key": 1},
+            {"query": "python asyncio", "fetch_top": -1},
+            {"query": "python asyncio", "merge": "yes"},
+        ):
+            with self.assertRaises(ValueError):
+                hs.headless_scout(bad_scout)
+
+        for bad_read in (
+            {"url": "ftp://example.com"},
+            {"urls": ["https://example.com"] * 13},
+            {"url": "https://example.com", "format": "html"},
+            {"url": "https://example.com", "max_chars": -5},
+            {"url": "https://example.com", "distill": "yes"},
+            {"url": "https://example.com", "unknown": 1},
+        ):
+            with self.assertRaises(ValueError):
+                hs.headless_read(bad_read)
+
         sb = hs.get_se_bridge()
         payload = json.dumps({
             "code": 0,
