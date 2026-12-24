@@ -29,6 +29,25 @@ DELIMITER_RE = re.compile(r"```|<\|im_start\|>|<\|endoftext\|>|\[INST\]|</?syste
 INVISIBLE_RE = re.compile(r"[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]")
 REPEAT_RUN_RE = re.compile(r"(.)\1{5,}")
 SITE_OP_RE = re.compile(r"(?:^|\s)site:([A-Za-z0-9.-]+\.[A-Za-z]{2,})(?:\s|$)", re.I)
+OP_TOKEN_RE = re.compile(r'(?:^|\s)(site|intitle|inurl|filetype):("[^"]+"|\S+)', re.I)
+EXCL_TOKEN_RE = re.compile(r'(?:^|\s)-("[^"]+"|[A-Za-z0-9_.-]{2,})')
+QUOTED_PHRASE_RE = re.compile(r'"([^"]{2,80})"')
+ADWARE_HOST_RE = re.compile(
+    r"(?:^|\.)(?:doubleclick\.net|googlesyndication\.com|adservice\.google\.|popads\.net|"
+    r"propellerads\.com|adsterra\.com|softonic\.com|download\.cnet\.com|filehippo\.com|"
+    r"uptodown\.com|malavida\.com|adnxs\.com|taboola\.com|outbrain\.com)$",
+    re.I,
+)
+ADWARE_URL_RE = re.compile(
+    r"(?:/adclick|/click\?|/popunder|installer[_-]?bundle|driver[_-]?updater|pc[_-]?cleaner|"
+    r"mackeeper|free[_-]?crack|keygen|warez|ad[_-]?redirect)",
+    re.I,
+)
+ADWARE_CONTENT_RE = re.compile(
+    r"(?:enable notifications to continue|click allow to verify|download manager|"
+    r"sponsored advertisement|popunder|ad-blocker detected|install browser extension to continue)",
+    re.I,
+)
 FILLER_WORDS = frozenset({
     "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "for", "from",
     "give", "help", "how", "i", "in", "is", "it", "me", "my", "of", "on", "or",
@@ -208,6 +227,118 @@ class _DDGHtmlParser(HTMLParser):
     def close(self):
         super().close()
         self._flush_pending()
+
+
+def detect_adware_flags(url, title="", text="", hagezi=None, distrust=None):
+    """Return adware/PUP/tracker flags for a URL and optional extracted text."""
+    flags = []
+    parsed = urllib.parse.urlparse(url or "")
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if is_blocked_host(url, hagezi=hagezi, distrust=distrust):
+        flags.append("adware:blocklist")
+    if host and ADWARE_HOST_RE.search(host):
+        flags.append(f"adware:host({host})")
+    if ADWARE_URL_RE.search(url or "") or ADWARE_URL_RE.search(title or ""):
+        flags.append("adware:url-pattern")
+    if text and len(ADWARE_CONTENT_RE.findall(text[:20000])) >= 2:
+        flags.append("adware:content-pattern")
+    return flags
+
+
+def parse_query_commands(query):
+    """Extract compound search operators (site:, intitle:, inurl:, filetype:, -excl, phrases)."""
+    cmds = {"sites": [], "intitle": [], "inurl": [], "filetype": [], "exclude": [], "phrases": []}
+    for m in OP_TOKEN_RE.finditer(query):
+        op = m.group(1).lower()
+        val = m.group(2).strip('"').lower()
+        if op == "site":
+            cmds["sites"].append(val.rstrip("."))
+        elif op in cmds:
+            cmds[op].append(val)
+    for m in EXCL_TOKEN_RE.finditer(query):
+        cmds["exclude"].append(m.group(1).strip('"').lower())
+    cleaned = OP_TOKEN_RE.sub(" ", query)
+    cleaned = EXCL_TOKEN_RE.sub(" ", cleaned)
+    for m in QUOTED_PHRASE_RE.finditer(cleaned):
+        cmds["phrases"].append(m.group(1).lower())
+    return cmds
+
+
+def apply_query_commands(results, cmds):
+    """Enforce compound query operators across engines that ignore them."""
+    if not any(cmds.values()):
+        return results
+    out = []
+    for r in results:
+        url = r.get("url", "")
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        title_low = (r.get("title") or "").lower()
+        snip_low = (r.get("snippet") or "").lower()
+        blob = f"{title_low} {snip_low} {url.lower()}"
+        if cmds["sites"] and not any(host == s or host.endswith("." + s) for s in cmds["sites"]):
+            continue
+        if cmds["intitle"] and not all(t in title_low for t in cmds["intitle"]):
+            continue
+        if cmds["inurl"] and not all(u in url.lower() for u in cmds["inurl"]):
+            continue
+        if cmds["filetype"] and not any(parsed.path.lower().endswith("." + ft.lstrip(".")) for ft in cmds["filetype"]):
+            continue
+        if cmds["exclude"] and any(ex in blob for ex in cmds["exclude"]):
+            continue
+        if cmds["phrases"] and not any(p in blob for p in cmds["phrases"]):
+            continue
+        out.append(r)
+    return out
+
+
+def vector_wall_partition(query, results, sim_threshold=0.92):
+    """Separate cross-engine results in MiniLM vector space (link < > link wall)."""
+    if len(results) < 2:
+        return results
+    sb = get_se_bridge()
+    if "embed" not in sb.current_capabilities():
+        return results
+    head = results[:24]
+    texts = [query[:500]] + [f"{r.get('title', '')} — {r.get('snippet', '')}"[:600] for r in head]
+    resp = sb.rerank_task({"task": "embed_texts", "texts": texts, "kind": "document"})
+    vecs = resp.get("vectors") if isinstance(resp, dict) else None
+    if not isinstance(vecs, list) or len(vecs) != len(texts):
+        return results
+    q_vec = vecs[0]
+    c_vecs = vecs[1:]
+
+    def _dot(a, b):
+        return sum(x * y for x, y in zip(a, b))
+
+    kept = []
+    kept_vecs = []
+    for item, vec in zip(head, c_vecs):
+        q_sim = _dot(q_vec, vec)
+        max_peer = 0.0
+        merged_into = None
+        for k_item, k_vec in zip(kept, kept_vecs):
+            sim = _dot(vec, k_vec)
+            if sim > max_peer:
+                max_peer = sim
+            if sim >= sim_threshold and item.get("engine") != k_item.get("engine"):
+                merged_into = k_item
+                break
+        if merged_into is not None:
+            engines = merged_into["vec_wall"].setdefault("engines", [merged_into.get("engine", "")])
+            eng = item.get("engine", "")
+            if eng and eng not in engines:
+                engines.append(eng)
+            continue
+        copy = dict(item)
+        copy["vec_wall"] = {
+            "query_sim": round(q_sim, 4),
+            "max_peer_sim": round(max_peer, 4),
+            "engines": [copy.get("engine", "")],
+        }
+        kept.append(copy)
+        kept_vecs.append(vec)
+    return kept + results[len(head):]
 
 
 def parse_ddg_html(html_text, max_results=10):
@@ -582,6 +713,15 @@ def headless_read_one(url, query="", max_chars=8000, offset=0, distill=False):
         sliced = text[off:]
         next_offset = None
 
+    hagezi = load_hagezi_set()
+    distrust = load_distrust_set()
+    adware_flags = detect_adware_flags(
+        out.get("url", url) if isinstance(out, dict) else url,
+        title=title,
+        text=sliced,
+        hagezi=hagezi,
+        distrust=distrust,
+    )
     return {
         "url": out.get("url", url) if isinstance(out, dict) else url,
         "title": title,
@@ -590,6 +730,8 @@ def headless_read_one(url, query="", max_chars=8000, offset=0, distill=False):
         "total_chars": total_chars,
         "offset": off,
         "next_offset": next_offset,
+        "flags": adware_flags,
+        "adware_flagged": bool(adware_flags),
         "untrusted": True,
     }
 
@@ -702,6 +844,8 @@ def headless_read(args):
         meta = f"(kind={d['kind']}, chars={len(d['text'])}/{d['total_chars']}"
         if d["next_offset"] is not None:
             meta += f", next_offset={d['next_offset']}"
+        if d.get("flags"):
+            meta += f", ADWARE_FLAGS={','.join(d['flags'])}"
         meta += ")"
         blocks.append(f"## {d['title']}\nURL: {d['url']} {meta}\n\n{d['text']}")
     return "\n\n---\n\n".join(blocks)
@@ -780,11 +924,19 @@ def headless_scout(args):
             if err:
                 errors["wikipedia"] = err
 
-    merged = rrf_merge(lists, max_results=max_results * 2) if lists else []
+    cmds = parse_query_commands(query)
+    merged = rrf_merge(lists, max_results=max_results * 3) if lists else []
+    merged = apply_query_commands(merged, cmds)
     hagezi = load_hagezi_set()
     distrust = load_distrust_set()
     filtered = [r for r in merged if not is_blocked_host(r["url"], hagezi=hagezi, distrust=distrust)]
-    ranked = _maybe_rerank(query, filtered)[:max_results]
+    walled = vector_wall_partition(query, filtered)
+    ranked = _maybe_rerank(query, walled)[:max_results]
+    for r in ranked:
+        r_flags = detect_adware_flags(r.get("url", ""), title=r.get("title", ""), text=r.get("snippet", ""), hagezi=hagezi, distrust=distrust)
+        if r_flags:
+            r["flags"] = r_flags
+            r["adware_flagged"] = True
 
     inline_docs = []
     if fetch_top > 0 and ranked:
@@ -798,6 +950,7 @@ def headless_scout(args):
         return {
             "ok": True,
             "query": query,
+            "commands": cmds,
             "results": ranked,
             "inline_reads": inline_docs,
             "engine_errors": errors,
@@ -807,7 +960,9 @@ def headless_scout(args):
     if not ranked:
         lines.append("No results returned.")
     for i, r in enumerate(ranked, 1):
-        lines.append(f"{i}. [{r['title']}]({r['url']}) ({r.get('engine', '')})")
+        eng_label = "/".join((r.get("vec_wall") or {}).get("engines") or [r.get("engine", "")])
+        flag_str = f" [ADWARE: {', '.join(r['flags'])}]" if r.get("flags") else ""
+        lines.append(f"{i}. [{r['title']}]({r['url']}) ({eng_label}){flag_str}")
         if r.get("snippet"):
             lines.append(f"   {r['snippet']}")
     if errors:

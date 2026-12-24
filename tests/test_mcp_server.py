@@ -179,6 +179,47 @@ class TestHeadlessSearch(unittest.TestCase):
         self.assertEqual(hits[0]["engine"], "anysearch")
         self.assertEqual(hits[0]["url"], "https://docs.python.org/3/library/asyncio.html")
 
+    def test_compound_commands_vector_wall_and_adware_flags(self):
+        cmds = hs.parse_query_commands('site:python.org intitle:asyncio filetype:html -deprecated "event loop"')
+        self.assertEqual(cmds["sites"], ["python.org"])
+        self.assertEqual(cmds["intitle"], ["asyncio"])
+        self.assertEqual(cmds["filetype"], ["html"])
+        self.assertEqual(cmds["exclude"], ["deprecated"])
+        self.assertEqual(cmds["phrases"], ["event loop"])
+
+        sample = [
+            {"url": "https://docs.python.org/3/library/asyncio.html", "title": "asyncio event loop", "snippet": "good"},
+            {"url": "https://docs.python.org/3/library/old.html", "title": "asyncio deprecated", "snippet": "event loop"},
+            {"url": "https://other.org/asyncio.html", "title": "asyncio event loop", "snippet": "wrong site"},
+        ]
+        kept = hs.apply_query_commands(sample, cmds)
+        self.assertEqual([r["url"] for r in kept], ["https://docs.python.org/3/library/asyncio.html"])
+
+        # Vector wall deduplicates cross-engine near-identical vectors
+        sb = hs.get_se_bridge()
+        vecs = [
+            [1.0, 0.0],  # query
+            [0.95, 0.312],  # engine A hit
+            [0.95, 0.312],  # engine B duplicate
+            [0.0, 1.0],     # distinct engine B hit
+        ]
+        results = [
+            {"url": "https://a.example/1", "title": "A", "snippet": "x", "engine": "duckduckgo"},
+            {"url": "https://b.example/1", "title": "A dup", "snippet": "x", "engine": "anysearch"},
+            {"url": "https://b.example/2", "title": "B", "snippet": "y", "engine": "anysearch"},
+        ]
+        with mock.patch.object(sb, "current_capabilities", return_value=["embed"]), \
+             mock.patch.object(sb, "rerank_task", return_value={"vectors": vecs}):
+            walled = hs.vector_wall_partition("query", results, sim_threshold=0.92)
+        self.assertEqual(len(walled), 2)
+        self.assertEqual(walled[0]["vec_wall"]["engines"], ["duckduckgo", "anysearch"])
+
+        # Adware flags
+        flags = hs.detect_adware_flags("https://dl.softonic.com/adclick?x=1", text="Enable notifications to continue. Click allow to verify.")
+        self.assertTrue(any("softonic.com" in f for f in flags))
+        self.assertIn("adware:url-pattern", flags)
+        self.assertIn("adware:content-pattern", flags)
+
 
 class TestCuplivoStreamableHttp(unittest.TestCase):
     def test_http_mcp_endpoint_and_cuplivo_config(self):
