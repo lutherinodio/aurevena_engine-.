@@ -71,3 +71,19 @@ test('manifest schema enforces minLength >= 7 and fetch-page bridge hints use sc
   assert.ok(!fetchPageSrc.includes('~/se-bridge/se-bridge'), 'stale ~/se-bridge/se-bridge hint must be removed');
   assert.ok(fetchPageSrc.includes('scripts/start-bridge.sh'), 'bridge hint should reference scripts/start-bridge.sh');
 });
+
+test('formatReadableSearch shows cache age and warnings', async () => {
+  const { formatReadableSearch } = await import('../extension/lib/fetch-page.js');
+  const md = formatReadableSearch({
+    query: 'python asyncio',
+    engine: 'ddg',
+    result_count: 1,
+    elapsed_ms: 2,
+    cached: true,
+    cache_age_ms: 12 * 60 * 1000,
+    warnings: ['bridge: configured, auth rejected (401) — stale se-bridge process?'],
+    results: [{ title: 'Asyncio', url: 'https://docs.python.org/3/library/asyncio.html', snippet: 'Concurrency' }]
+  });
+  assert.match(md, /Cached \(12m\)/);
+  assert.match(md, /auth rejected \(401\)/);
+});

@@ -45,7 +45,7 @@
           },
           "fetch_top": {
             "default": 0,
-            "description": "Optional count (clamped to 0-5) of top unflagged search results to fetch inline as query-focused Markdown extracts in the same call. Responses carry content_saved_chars/content_extract_saved_chars and outline.",
+            "description": "Optional count (0-5) of top unflagged search results to fetch inline as query-focused Markdown extracts in the same call. Responses carry content_saved_chars/content_extract_saved_chars and outline.",
             "minimum": 0,
             "type": "integer"
           },
@@ -85,7 +85,7 @@
           },
           "max_results": {
             "default": 10,
-            "description": "Maximum results to return (clamped to 1-20; default 10).",
+            "description": "Maximum results to return (1-20; default 10; out-of-range values are rejected).",
             "maximum": 20,
             "minimum": 1,
             "type": "integer"
@@ -108,6 +108,11 @@
             "maxLength": 400,
             "minLength": 7,
             "type": "string"
+          },
+          "refresh": {
+            "default": false,
+            "description": "Bypass local cache and fetch fresh search results.",
+            "type": "boolean"
           },
           "verify": {
             "type": "boolean"
@@ -159,6 +164,11 @@
             "description": "Extract the sections matching these terms (stem-tolerant: plural/verb forms match), with their headings; document order, capped to the densest sections. No match returns the full document and query_matched:false.",
             "maxLength": 200,
             "type": "string"
+          },
+          "refresh": {
+            "default": false,
+            "description": "Bypass local cache and fetch fresh page content.",
+            "type": "boolean"
           },
           "save": {
             "default": false,

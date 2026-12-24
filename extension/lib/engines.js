@@ -1166,6 +1166,29 @@ export async function searchGithubRepos(query, maxResults) {
       age: typeof r.pushed_at === 'string' ? r.pushed_at : (typeof r.updated_at === 'string' ? r.updated_at : '')
     }, maxResults)) break;
   }
+  const wantsIssues = list.length === 0 || /\b(?:issue|issues|pr|pull|bug|error|exception|crash|fix|regression)\b|#\d+/i.test(cleanQ);
+  if (wantsIssues && list.length < maxResults) {
+    try {
+      const iUrl = 'https://api.github.com/search/issues?q=' + encodeURIComponent(cleanQ) + '&per_page=' + cap;
+      const iData = await fetchJsonChecked(iUrl, { headers: { accept: 'application/vnd.github+json' } }, 'github');
+      const iItems = Array.isArray(iData && iData.items) ? iData.items : [];
+      for (const it of iItems) {
+        if (!it || !it.title || !isHttpUrl(it.html_url)) continue;
+        const repoPart = typeof it.repository_url === 'string' ? it.repository_url.split('/').slice(-2).join('/') : '';
+        const kind = it.pull_request ? 'PR' : 'Issue';
+        const state = it.state ? it.state : '';
+        const comments = typeof it.comments === 'number' ? (it.comments + ' comments') : '';
+        const meta = [repoPart ? (repoPart + '#' + it.number) : ('#' + it.number), kind, state, comments].filter(Boolean).join(' · ');
+        const body = cleanText(String(it.body || '').slice(0, 260));
+        if (pushResult(list, seen, {
+          title: it.title + (repoPart ? ' (' + repoPart + '#' + it.number + ')' : ''),
+          url: it.html_url,
+          snippet: body ? (meta + ' — ' + body) : meta,
+          age: typeof it.updated_at === 'string' ? it.updated_at : (typeof it.created_at === 'string' ? it.created_at : '')
+        }, maxResults)) break;
+      }
+    } catch (e) { /* keep repository results if issue search fails */ }
+  }
   return list;
 }
 

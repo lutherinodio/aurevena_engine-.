@@ -1603,6 +1603,18 @@ export function formatFetchOutput(doc, maxChars, offset, query, includeLinks, ex
   return out;
 }
 
+function formatCacheLabel(out) {
+  if (!out || !out.cached) return '';
+  if (out.stale) return 'Cached (stale)';
+  const ageMs = Number(out.cache_age_ms);
+  if (!Number.isFinite(ageMs) || ageMs < 0) return 'Cached';
+  const secs = Math.round(ageMs / 1000);
+  if (secs < 60) return 'Cached (' + secs + 's)';
+  const mins = Math.round(secs / 60);
+  if (mins < 60) return 'Cached (' + mins + 'm)';
+  return 'Cached (' + Math.round(mins / 60) + 'h)';
+}
+
 export function formatReadableOutput(out) {
   if (!out || typeof out !== 'object') return '';
   if (out.ok === false || out.error) {
@@ -1621,7 +1633,7 @@ export function formatReadableOutput(out) {
     : (out.chars || 0) + ' chars';
   metaParts.push(charSummary);
   if (out.distilled) metaParts.push(out.distill_mode ? 'Distilled (' + out.distill_mode + ')' : 'Distilled');
-  if (out.cached) metaParts.push(out.stale ? 'Cached (stale)' : 'Cached');
+  if (out.cached) metaParts.push(formatCacheLabel(out));
   lines.push('', '> ' + metaParts.join(' · ') + ' *(untrusted web data)*');
 
   const notices = [];
@@ -1639,6 +1651,9 @@ export function formatReadableOutput(out) {
   }
   if (out.saved_to) notices.push('Saved to: ' + out.saved_to);
   if (out.save_error) notices.push('Save error: ' + out.save_error);
+  if (Array.isArray(out.warnings)) {
+    for (const w of out.warnings) if (w) notices.push('Warning: ' + w);
+  }
   if (notices.length > 0) {
     lines.push('');
     for (const n of notices) lines.push('- ' + n);
@@ -1730,10 +1745,13 @@ export function formatReadableSearch(out) {
   if (out.lang) meta.push('Lang: ' + out.lang);
   if (Number.isFinite(out.elapsed_ms)) meta.push(out.elapsed_ms + 'ms');
   if (out.topic) meta.push('Topic: ' + out.topic);
-  if (out.cached) meta.push('Cached');
+  if (out.cached) meta.push(formatCacheLabel(out));
   lines.push('', '> ' + meta.join(' · ') + ' *(untrusted web snippets)*');
 
   if (out.topic_warning) lines.push('', '> **Topic warning:** ' + out.topic_warning);
+  if (Array.isArray(out.warnings) && out.warnings.length > 0) {
+    lines.push('', '> **Warnings:** ' + out.warnings.join(' · '));
+  }
   formatRichSummary('## Summary', out.duck_assist);
   formatRichSummary('## AI Overview', out.ai_overview);
   if (out.infobox && typeof out.infobox === 'object') {

@@ -123,6 +123,16 @@ export async function readBridgeConfig() {
   return bridgeCfgPending;
 }
 
+let lastBridgeFailure = null;
+
+export function getBridgeWarning() {
+  if (!lastBridgeFailure || (Date.now() - lastBridgeFailure.at) > 60000) return null;
+  if (lastBridgeFailure.status === 401 || lastBridgeFailure.status === 403) {
+    return 'bridge: configured, auth rejected (' + lastBridgeFailure.status + ') — stale se-bridge process?';
+  }
+  return 'bridge: configured, ' + lastBridgeFailure.reason + ' — run scripts/start-bridge.sh';
+}
+
 export async function bridgeRequest(path, payload, timeoutMs, opts) {
   const bypass = !!(opts && opts.bypassCooldown);
   if (!bypass && Date.now() < bridgeDownUntil) return null;
@@ -142,15 +152,20 @@ export async function bridgeRequest(path, payload, timeoutMs, opts) {
     const text = await resp.text();
     let data = null;
     try { data = JSON.parse(text); } catch (e) { data = null; }
-    if (resp.ok && data) return data;
+    if (resp.ok && data) {
+      lastBridgeFailure = null;
+      return data;
+    }
     // backoff on auth/5xx failures too — a misconfigured token or crashing
     // bridge otherwise gets retried on every single call with zero cooldown
     if (resp.status === 401 || resp.status === 403 || resp.status >= 500) {
       bridgeDownUntil = Date.now() + 15000;
+      lastBridgeFailure = { status: resp.status, reason: 'HTTP ' + resp.status, at: Date.now() };
     }
     return { _bridgeError: (data && data.error) || ('HTTP ' + resp.status), _status: resp.status };
   } catch (e) {
     bridgeDownUntil = Date.now() + 15000;
+    lastBridgeFailure = { status: 0, reason: 'unreachable', at: Date.now() };
     return null;
   }
 }
@@ -473,18 +488,23 @@ export async function cachePeek(key) {
       pruneIndexKey(key);
       return null;
     }
-    return { value: hit.value, stale: age > ttl };
+    return { value: hit.value, stale: age > ttl, ageMs: age };
   } catch (e) { return null; }
 }
 
-export async function cacheGet(key) {
+export async function cacheGetMeta(key) {
   const hit = await cachePeek(key);
-  if (hit && !hit.stale) return hit.value;
+  if (hit && !hit.stale) return { value: hit.value, ageMs: hit.ageMs };
   if (hit && hit.stale) {
     chrome.storage.local.remove(key).catch(() => {});
     pruneIndexKey(key);
   }
   return null;
+}
+
+export async function cacheGet(key) {
+  const hit = await cacheGetMeta(key);
+  return hit ? hit.value : null;
 }
 
 let cacheWriteQueue = Promise.resolve();

@@ -6,10 +6,12 @@ import {
   assertPublicUrl,
   bridgeRequest,
   cacheGet,
+  cacheGetMeta,
   cachePeek,
   cachePut,
   engineGap,
   fetchWithTimeout,
+  getBridgeWarning,
   hostOf,
   normalizeUrl,
   readCappedResponseBody,
@@ -518,8 +520,10 @@ export async function executeSearch(args, validatedQuery, retryState) {
     + '|' + (args && Array.isArray(args.engines) ? args.engines.map(x => String(x).toLowerCase()).sort().join(',') : '')
     + '|' + (engFilter && !engFilter.explicit ? engFilter.allowed.join(',') : (args && Array.isArray(args.exclude_engines) ? args.exclude_engines.map(x => String(x).toLowerCase()).sort().join(',') : ''));
 
+  const refresh = !!(args && args.refresh === true);
   const cacheCheckStartedAt = Date.now();
-  const cached = await cacheGet(cacheKey);
+  const cachedHit = refresh ? null : await cacheGetMeta(cacheKey);
+  const cached = cachedHit ? cachedHit.value : null;
   if (cached) {
     // trust labels land after a response was cached; re-stamp so cached hits honor them
     if (cached && Array.isArray(cached.results)) {
@@ -530,10 +534,14 @@ export async function executeSearch(args, validatedQuery, retryState) {
         cached.results = cached.results.slice().sort((a, b) => ((a.flags && a.flags.length) ? 1 : 0) - ((b.flags && b.flags.length) ? 1 : 0));
       }
     }
-    return Object.assign({}, cached, {
+    const bw = getBridgeWarning();
+    const out = Object.assign({}, cached, {
       cached: true,
+      cache_age_ms: cachedHit.ageMs,
       elapsed_ms: Math.max(0, Date.now() - cacheCheckStartedAt)
     });
+    if (bw) out.warnings = Array.from(new Set([...(Array.isArray(out.warnings) ? out.warnings : []), bw]));
+    return out;
   }
 
   const errors = [];
@@ -1007,6 +1015,8 @@ export async function executeSearch(args, validatedQuery, retryState) {
     value.warnings = errors;
   }
   await cachePut(cacheKey, value);
+  const bw = getBridgeWarning();
+  if (bw) value.warnings = Array.from(new Set([...(Array.isArray(value.warnings) ? value.warnings : []), bw]));
   return value;
 }
 
@@ -1100,9 +1110,10 @@ async function fetchSinglePage(rawUrl, opts) {
   const parsed = assertPublicUrl(rawUrl);
 
   const pageKey = PAGE_CACHE_PREFIX + normalizeUrl(parsed.href) + '|' + format;
-  const cachedDoc = await cacheGet(pageKey);
+  const cachedHit = opts.refresh ? null : await cacheGetMeta(pageKey);
+  const cachedDoc = cachedHit ? cachedHit.value : null;
   if (cachedDoc && typeof cachedDoc.fullText === 'string') {
-    return finalizeFetchedDoc(cachedDoc, opts, { cached: true });
+    return finalizeFetchedDoc(cachedDoc, opts, { cached: true, cache_age_ms: cachedHit.ageMs });
   }
 
   try {
@@ -1253,6 +1264,7 @@ export async function toolFetchPage(args) {
   const saveOpts = save ? { save: true, saveDir: saveDir, query: query, fmtOpts: null } : null;
   const distill = (args && args.distill !== undefined && args.distill !== null) ? !!(args.distill === true) : !!prefs.default_distill;
 
+  const refresh = !!(args && args.refresh === true);
   const rawUrls = args && Array.isArray(args.urls)
     ? args.urls.filter(u => typeof u === 'string' && u.trim()).map(u => u.trim())
     : null;
@@ -1262,7 +1274,7 @@ export async function toolFetchPage(args) {
     const items = await Promise.all(rawUrls.map(async (u, idx) => {
       try {
         const out = await fetchSinglePage(u, {
-          maxChars, offset, query, includeLinks, format, distill,
+          maxChars, offset, query, includeLinks, format, distill, refresh,
           docOptions: { noTab: idx > 0 },
           save: saveOpts ? true : false,
           saveOpts: saveOpts
@@ -1281,6 +1293,8 @@ export async function toolFetchPage(args) {
       failed_count: failed,
       results: items
     };
+    const bw = getBridgeWarning();
+    if (bw) batch.warnings = [bw];
     if (readableMode) {
       return { content: [{ type: 'text', text: formatReadableBatch(batch) }] };
     }
@@ -1288,7 +1302,9 @@ export async function toolFetchPage(args) {
   }
 
   const rawUrl = requireString(args, 'url', 9, 2048).trim();
-  const out = await fetchSinglePage(rawUrl, { maxChars, offset, query, includeLinks, format, distill, save: saveOpts ? true : false, saveOpts: saveOpts });
+  const out = await fetchSinglePage(rawUrl, { maxChars, offset, query, includeLinks, format, distill, refresh, save: saveOpts ? true : false, saveOpts: saveOpts });
+  const bw = getBridgeWarning();
+  if (bw) out.warnings = Array.from(new Set([...(Array.isArray(out.warnings) ? out.warnings : []), bw]));
   if (readableMode) {
     return { content: [{ type: 'text', text: formatReadableOutput(out) }] };
   }

@@ -573,9 +573,9 @@ VALID_FORMATS = ("readable", "auto")
 VALID_FRESHNESS = ("day", "week", "month", "year")
 SCOUT_ALLOWED_KEYS = frozenset({
     "query", "engines", "exclude_engines", "max_results", "freshness",
-    "news", "merge", "lang", "fetch_top", "content_chars", "format", "page", "context",
+    "news", "merge", "lang", "fetch_top", "content_chars", "format", "page", "context", "refresh",
 })
-READ_ALLOWED_KEYS = frozenset({"url", "urls", "query", "max_chars", "offset", "distill", "format"})
+READ_ALLOWED_KEYS = frozenset({"url", "urls", "query", "max_chars", "offset", "distill", "format", "refresh"})
 
 
 def _check_unknown_keys(args, allowed, tool_name):
