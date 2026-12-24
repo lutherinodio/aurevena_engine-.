@@ -16,7 +16,8 @@ and does not modify the terms of the License.
    human expressive authorship or creative modification are not copyrightable.
    No exclusive copyright claim is asserted over unedited AI-generated code
    blocks; copyright notices apply solely to original human-authored expression,
-   manual edits, and legally protectable selection/arrangement where present.
+   manual code/documentation edits, architectural design choices, and legally
+   protectable selection/arrangement where present.
 
 2. Modification, Fork, and Trademark Notice (Apache-2.0 Sections 4(b) and 6)
    Downstream redistributors of modified versions must include prominent notices
@@ -36,8 +37,8 @@ and does not modify the terms of the License.
    compliance with upstream search engine and website terms of service.
 
 4. Third-Party Components
-   Separately downloaded model weights (all-MiniLM-L6-v2), runtime blocklist
-   data (HaGeZi Multi), Python/Node runtime dependencies, and fetched web or
-   MediaWiki content remain governed by their respective upstream licenses.
-   See THIRD_PARTY_NOTICES.md for pinned commits, SHA-256 digests, and
+   Separately downloaded model weights (all-MiniLM-L6-v2, ms-marco-TinyBERT-L-2-v2),
+   runtime blocklist data (HaGeZi Multi), Python/Node runtime dependencies, and
+   fetched web or MediaWiki content remain governed by their respective upstream
+   licenses. See THIRD_PARTY_NOTICES.md for pinned commits, SHA-256 digests, and
    redistribution obligations.
