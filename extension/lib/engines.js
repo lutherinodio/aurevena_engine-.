@@ -601,7 +601,7 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
 }
 
 export function searchDuckDuckGoBrowser(query, maxResults, lang, _isDistilledRetry, freshness, opts) {
-  return serializeByHost('duckduckgo.com', () => _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, true, false, undefined, opts), 0);
+  return serializeByHost('duckduckgo.com', () => _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshness, true, false, undefined, opts), 1200);
 }
 
 // Self-contained page-injected extractor for Google Search tabs (organic results,

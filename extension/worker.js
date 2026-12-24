@@ -588,6 +588,7 @@ export async function executeSearch(args, validatedQuery, retryState) {
     else if (/^stackoverflow\.com$/i.test(siteFilter)) { seSiteExplicit = true; }
   }
   const explicitSe = seSiteExplicit || !!(engFilter && engFilter.explicit && engFilter.allowed.includes('stackexchange'));
+  const explicitHn = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('hacker-news'));
   const seEntry = { name: 'stackexchange', kind: 'api', run: () => searchStackExchange(apiKwQuery, maxResults, seSite) };
   const rankOpts = { newsMode, freshness, contextTokens, demotedHosts: getDemotedHosts() };
   let chain = [
@@ -603,7 +604,7 @@ export async function executeSearch(args, validatedQuery, retryState) {
     { name: 'ddg', kind: 'browser', run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness, { rich: true, page: page }) },
     { name: 'bing-rss', kind: 'api', run: () => searchBingRss(kwQuery, maxResults) },
     { name: 'wikipedia', kind: 'api', run: () => searchWikipedia(apiKwQuery, maxResults, lang) },
-    { name: 'hacker-news', kind: 'api', run: () => searchHackerNews(apiKwQuery, maxResults) },
+    ...(explicitHn ? [{ name: 'hacker-news', kind: 'api', run: () => searchHackerNews(apiKwQuery, maxResults) }] : []),
     ...((explicitSe && !seSiteExplicit) ? [seEntry] : []),
     { name: 'europepmc', kind: 'api', run: () => searchEuropePmc(apiKwQuery, maxResults, freshness) }
   ];
