@@ -37,12 +37,20 @@ jobs:
       - name: Version & metadata parity check
         run: |
           python3 - <<'PY'
-          import json
+          import json, re
           m = json.load(open("extension/manifest.json", encoding="utf-8"))
           p = json.load(open("antigem-plugins.json", encoding="utf-8"))["plugins"][0]
           assert m["id"] == p["id"], f"id mismatch: {m['id']} != {p['id']}"
           assert m["version"] == p["version"], f"version mismatch: {m['version']} != {p['version']}"
           assert m["license"] == "Apache-2.0", m.get("license")
+          readme = open("README.md", encoding="utf-8").read()
+          rv = re.search(r"badge/version-v([0-9.]+)-", readme)
+          assert rv and rv.group(1) == m["version"], f"README badge version {rv.group(1) if rv else None} != manifest {m['version']}"
+          gui = open("docs/index.html", encoding="utf-8").read()
+          gv = re.search(r"<code>v([0-9.]+)</code>", gui)
+          assert gv and gv.group(1) == m["version"], f"docs/index.html version {gv.group(1) if gv else None} != manifest {m['version']}"
+          pl = json.load(open("plugin.json", encoding="utf-8"))
+          assert pl["version"] == m["version"], f"plugin.json version {pl['version']} != manifest {m['version']}"
           print("Parity OK:", m["id"], m["version"])
           PY
 

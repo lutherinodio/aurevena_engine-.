@@ -21,14 +21,14 @@
           </svg>
           <div>
             <h1>Aurevena Search</h1>
-            <p>Visual architecture, local bridge setup, runtime config, and license permissions guide (<code>v1.33.0</code>) — AI-authored, human-configured; report issues directly on <a href="https://github.com/lutherinodio/aurevena_engine-./issues">GitHub Issues</a>.</p>
+            <p>Visual architecture, local bridge setup, runtime config, and license permissions guide (<code>v1.33.9</code>) — AI-authored, human-configured; report issues directly on <a href="https://github.com/lutherinodio/aurevena_engine-./issues">GitHub Issues</a>.</p>
           </div>
         </div>
         <div class="badges">
           <span class="badge badge--allow">Code: Apache-2.0</span>
           <span class="badge badge--accent">AI-Authored · Human Setup</span>
           <span class="badge badge--accent">Loopback 127.0.0.1:8771</span>
-          <span class="badge badge--gold">MiniLM-L6 INT8 (~23 MB)</span>
+          <span class="badge badge--gold">MiniLM-L6 + TinyBERT-L-2 INT8 (~27 MB)</span>
         </div>
       </div>
 
@@ -67,8 +67,8 @@
           <h3><span>Local Bridge (<code>bridge/se-bridge</code>)</span> <span class="badge badge--accent">Optional Python 3</span></h3>
           <p>Loopback daemon secured via <code>24</code>-byte hex bearer token (<code>hmac.compare_digest</code>) and SSRF guards.</p>
           <ul>
-            <li><strong>Neural</strong>: <code>/rerank</code>, <code>/embed</code>, <code>/distill</code>, <code>/guard/query</code>, <code>/guard/fit</code>, <code>/topic/score</code> via quantized <code>MiniLM-L6</code>.</li>
-            <li><strong>Binary &amp; HTTP</strong>: <code>pypdf</code> PDF extraction (<code>50 MB</code> cap), <code>yt-dlp</code> transcripts, Python <code>/fetch</code> &amp; <code>/extract/html</code> fallbacks.</li>
+            <li><strong>Neural</strong>: <code>/rerank</code>, <code>/embed</code>, <code>/distill</code>, <code>/guard/query</code>, <code>/guard/fit</code>, <code>/topic/score</code> via quantized <code>MiniLM-L6</code>, <code>TinyBERT-L-2</code> cross-encoder &amp; tiny-MLP heads.</li>
+            <li><strong>Binary &amp; HTTP</strong>: <code>pypdf</code> PDF extraction (<code>50 MB</code> cap), <code>yt-dlp</code> transcripts, Python <code>/fetch</code> &amp; <code>/extract/html</code> fallbacks, headless <code>/scout</code> + <code>/read</code> REST.</li>
             <li><strong>Issues</strong>: rate-limited (<code>&le; 5/hr</code>) <code>gh issue create</code> submission, falling back to pre-filled GitHub Issue URLs offline.</li>
           </ul>
         </article>
@@ -112,7 +112,7 @@ SE_BRIDGE_PORT=8771 ./scripts/start-bridge.sh</code></pre>
       <div class="grid-4" style="margin-top: 1rem;">
         <div class="card">
           <h3><span>1. Models</span> <span class="step-num">1</span></h3>
-          <p><code>setup.sh</code> fetches <code>model_quantized.onnx</code> (<code>22 MB</code>) &amp; <code>vocab.txt</code> (<code>227 KB</code>) into <code>bridge/models/minilm/</code>; skips existing files.</p>
+          <p><code>setup.sh</code> fetches SHA-256-pinned INT8 weights: <code>MiniLM-L6</code> (<code>~23 MB</code> + <code>~232 KB</code> vocab) into <code>bridge/models/minilm/</code> and <code>TinyBERT-L-2</code> CE (~<code>4.3 MB</code>) into <code>bridge/models/ce/</code>; skips existing files.</p>
         </div>
         <div class="card">
           <h3><span>2. Blocklist</span> <span class="step-num">2</span></h3>
@@ -211,7 +211,7 @@ rm -rf ~/.search-engine bridge/models extension/data/hagezi-multi.txt</code></pr
 
         <div class="tab-labels" role="tablist">
           <label for="lic-core">Core Extension &amp; Bridge (Apache-2.0)</label>
-          <label for="lic-minilm">MiniLM-L6 Weights (Apache-2.0)</label>
+          <label for="lic-minilm">Model Weights (Apache-2.0)</label>
           <label for="lic-hagezi">HaGeZi Blocklist (GPL-3.0 Data)</label>
           <label for="lic-runtime">Python Libs &amp; Wiki Data (MIT/BSD/CC BY-SA)</label>
         </div>
@@ -251,13 +251,14 @@ rm -rf ~/.search-engine bridge/models extension/data/hagezi-multi.txt</code></pr
           </div>
 
           <div class="tab-panel panel-minilm">
-            <p><strong>sentence-transformers/all-MiniLM-L6-v2</strong> (<code>model_quantized.onnx</code> + <code>vocab.txt</code>) — <span class="badge badge--allow">Apache License 2.0</span></p>
+            <p><strong>sentence-transformers/all-MiniLM-L6-v2</strong> (<code>model_quantized.onnx</code> + <code>vocab.txt</code>) + <strong>Xenova/ms-marco-TinyBERT-L-2-v2</strong> cross-encoder — <span class="badge badge--allow">Apache License 2.0</span></p>
             <div class="perm-grid">
               <div class="perm-box perm-box--allow">
                 <h4>How It Ships</h4>
                 <ul>
                   <li><strong>Not</strong> checked into git or plugin ZIPs</li>
                   <li>Downloaded at setup by <code>scripts/setup.sh</code> (pinned commit <code>751bff3</code> + SHA-256 verification)</li>
+                  <li>Also fetches the <code>TinyBERT-L-2</code> CE weights (pinned <code>b76bb5e</code> + SHA-256)</li>
                   <li>Source: Hugging Face <code>Xenova/all-MiniLM-L6-v2</code></li>
                 </ul>
               </div>

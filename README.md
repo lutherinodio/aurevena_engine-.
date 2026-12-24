@@ -2,12 +2,13 @@
 
 **Search the web without API keys. Read pages without noise. Rerank locally without leaving your machine.**
 
-[![Version](https://img.shields.io/badge/version-v1.33.0-0ea5e9)](#commands-extensionmanifestjson)
+[![Version](https://img.shields.io/badge/version-v1.33.9-0ea5e9)](#commands-extensionmanifestjson)
+[![CI](https://github.com/lutherinodio/aurevena_engine-./actions/workflows/ci.yml/badge.svg)](https://github.com/lutherinodio/aurevena_engine-./actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-22c55e)](LICENSE)
 [![Bridge](https://img.shields.io/badge/se--bridge-127.0.0.1%3A8771-f59e0b)](#local-bridge-se-bridge-1270018771)
 [![MCP Tools](https://img.shields.io/badge/MCP_tools-5-6366f1)](#commands-extensionmanifestjson)
 
-Aurevena Search pairs a standalone browser-extension MCP plugin (`scout`, `read`, `pulse`, `dispatch`, `customize`) with an optional loopback Python bridge (`se-bridge`) running quantized `MiniLM-L6` geometry, SSRF-pinned fetching, PDF/YouTube extraction, and local domain safety checks.
+Aurevena Search pairs a standalone browser-extension MCP plugin (`scout`, `read`, `pulse`, `dispatch`, `customize`) with an optional loopback Python bridge (`se-bridge`) running quantized `MiniLM-L6` + `TinyBERT-L-2` reranking geometry, SSRF-pinned fetching, PDF/YouTube extraction, and local domain safety checks.
 
 > [!NOTE]
 > **AI-Authored · Human Setup · Experimental:** Built by AI agents and configured on the host by a human maintainer. Core workflows function under automated CI checks, though not every file has been audited line by line — read [Development & Legal Notice](#development--legal-notice) before public reuse, and report issues on [GitHub Issues](https://github.com/lutherinodio/aurevena_engine-./issues) or via `dispatch`.
@@ -31,7 +32,7 @@ flowchart TB
   Ext -.->|"127.0.0.1:8771 + Bearer Token (Optional)"| Bridge["se-bridge (bridge/)"]
   subgraph BridgeBox["Runs Locally When Activated"]
     direction LR
-    MiniLM["MiniLM-L6 INT8 (~23 MB) + Rerank / DPP"]
+    MiniLM["MiniLM-L6 + TinyBERT-L-2 INT8 (~27 MB) · Rerank / DPP"]
     Media["pypdf + yt-dlp Transcripts"]
     Net["Pinned-IP Fetch + gh Dispatch"]
   end
@@ -41,14 +42,15 @@ flowchart TB
 | Mode | What Runs | Network / Footprint |
 | --- | --- | --- |
 | **Extension Standalone** | Web/news `scout`, HTML/MediaWiki/GitHub/arXiv `read`, `pulse`, pure-JS `~27 KB` char/word n-gram `LogisticRegression`, anomaly guards, and BM25+MMR distillation fallback. | Zero local server needed (`extension/` only). |
-| **+ Local Bridge (`se-bridge`)** | `MiniLM-L6` INT8 neural embeddings & modular geometric stack, `pypdf` PDFs, `yt-dlp` YouTube transcripts, pinned-IP HTTP fallback, and rate-limited (`<= 5/hr`) `gh issue create`. | Loopback `127.0.0.1:8771` (`~84–88 MB` RSS, `~23 MB` model). |
+| **+ Local Bridge (`se-bridge`)** | `MiniLM-L6` embeddings, `TinyBERT-L-2` cross-encoder & tiny-MLP rerankers over the modular geometric stack, `pypdf` PDFs, `yt-dlp` YouTube transcripts, pinned-IP HTTP fallback, and rate-limited (`<= 5/hr`) `gh issue create`. | Loopback `127.0.0.1:8771` (`~27 MB` model weights on disk). |
 
 ## Local Bridge (`se-bridge`, `127.0.0.1:8771`)
 
-Requires `python3`. Start the loopback helper via `./scripts/start-bridge.sh [owner/repo]` (idempotent; supports `SE_BRIDGE_PORT`, logs to `~/.search-engine/bridge.log`, manages `~/.search-engine/bridge.pid`, and initializes `~/.search-engine/bridge.json` when missing) to unlock `/health` capabilities (`html_extract`, `tls_fetch`, `pdf`, `youtube_transcript`, `rerank`, `embed`, `query_guard`, `topic_control`, `issue_report`):
+Requires `python3`. Start the loopback helper via `./scripts/start-bridge.sh [owner/repo]` (idempotent; supports `SE_BRIDGE_PORT`, logs to `~/.search-engine/bridge.log`, manages `~/.search-engine/bridge.pid`, and initializes `~/.search-engine/bridge.json` when missing) to unlock `/health` capabilities (`mcp`, `html_extract`, `tls_fetch`, `pdf`, `youtube_transcript`, `rerank`, `embed`, `query_guard`, `topic_control`, `issue_report`):
 
 - **`MiniLM-L6` INT8 ONNX + Modular Geometric Stack:** query-safe cone `isotropy`, `noise` subspace projection, `domain` simplex alignment (`Bhattacharyya` affinity), Poincaré ball depth specificity (`manifold`), duplicate-damped k-NN Personalized PageRank (`graph`), weighted geometric-mean IDF `fusion`, and orthogonal subspace DPP `distill` ([`geometric/`](geometric/README.md)).
 - **Documents & Media:** `pypdf` extraction (`/extract/pdf`), `yt-dlp` caption transcripts (`/youtube/transcript`), DNS-rebinding-hardened pinned-IP Python HTTP fallback (`/fetch`), and `HTMLParser` fallback (`/extract/html`).
+- **Headless REST:** plain `/scout` + `/read` POST endpoints backed by `headless_search.py` (strict argument validation, neural rerank & anomaly guards) for scripted research without an MCP host.
 - **Issue Filing:** sanitized `gh` CLI submission for `dispatch` (`/issue`, falling back to pre-filled GitHub Issue URLs when `gh` is unauthed or the bridge is offline).
 
 ## Commands (`extension/manifest.json`)
@@ -112,6 +114,16 @@ Requires `python3`. Start the loopback helper via `./scripts/start-bridge.sh [ow
 
 </details>
 
+## Documentation
+
+| Document | What It Covers |
+| --- | --- |
+| [SETUP.md](SETUP.md) | Manual setup, security guarantees, host config files, Cuplivo & stdio MCP wiring |
+| [docs/index.html](docs/index.html) | Visual setup GUI, lifecycle, config/env reference & license explorer (open in a browser) |
+| [geometric/README.md](geometric/README.md) | Per-module docs for the geometric rerank stack (Python + parity JS ports) |
+| [extension/skills/aurevena-guide.md](extension/skills/aurevena-guide.md) | Agent-facing skill: query writing, tool routing & safety rules |
+| [NOTICE](NOTICE) · [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | AI-authorship scope, fork/trademark rules & third-party license boundaries |
+
 ## Install & Activate
 
 ### A. Plugin Repository (Recommended for AntiGem)
@@ -119,7 +131,7 @@ Requires `python3`. Start the loopback helper via `./scripts/start-bridge.sh [ow
 2. Enter `lutherinodio/aurevena_engine-.` in **GitHub repository**, tap **Add repository**, then tap **Install** on **Aurevena Search**.
 3. Toggle **Aurevena Search** **On** under **Installed**, then select it in each agent's **MCP settings**.
 
-> **Note:** Repository installs download only `extension/` (`antigem-plugins.json`). For `se-bridge` (pinned Hugging Face commit `751bff3` `MiniLM-L6` ONNX with SHA-256 verification, PDFs, YouTube transcripts) and offline `hagezi-multi.txt` (`~3.9 MB`), clone this repo, run `./scripts/setup.sh` + `./scripts/start-bridge.sh` (see [SETUP.md](SETUP.md)), and copy `extension/data/hagezi-multi.txt` into the installed plugin's `data/` folder.
+> **Note:** Repository installs download only `extension/` (`antigem-plugins.json`). For `se-bridge` (pinned Hugging Face commits `751bff3` `MiniLM-L6` + `b76bb5e` `TinyBERT-L-2` ONNX with SHA-256 verification, PDFs, YouTube transcripts) and offline `hagezi-multi.txt` (`~3.9 MB`), clone this repo, run `./scripts/setup.sh` + `./scripts/start-bridge.sh` (see [SETUP.md](SETUP.md)), and copy `extension/data/hagezi-multi.txt` into the installed plugin's `data/` folder.
 
 ### B. Local Folder / Fork / ZIP
 1. Clone (or fork) this repo; to rebrand a fork idempotently to your own GitHub repo/ID, run `./scripts/fork-setup.sh <owner/repo> [plugin-id] [plugin-name]`.
