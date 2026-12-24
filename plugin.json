@@ -39,7 +39,7 @@
           "engines": {
             "type": "array",
             "items": { "type": "string" },
-            "description": "Optional engine list: duckduckgo, bing-rss, wikipedia, github, npm, hacker-news, openalex, stackexchange."
+            "description": "Optional engine list: duckduckgo, anysearch, wikipedia, github, npm, hacker-news, openalex, stackexchange."
           },
           "max_results": {
             "type": "integer",

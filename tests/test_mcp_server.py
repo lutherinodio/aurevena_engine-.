@@ -76,16 +76,12 @@ class TestHeadlessSearch(unittest.TestCase):
         self.assertEqual(hits[0]["snippet"], "First snippet here.")
         self.assertEqual(hits[1]["url"], "https://example.org/b")
 
-    def test_parse_bing_rss_and_rrf_merge(self):
-        rss = (
-            "<rss><channel>"
-            "<item><title>One</title><link>https://a.example/1</link><description>Desc 1</description></item>"
-            "<item><title>Two</title><link>https://b.example/2</link><description>Desc 2</description></item>"
-            "</channel></rss>"
-        )
-        hits = hs.parse_bing_rss(rss, max_results=5)
-        self.assertEqual(len(hits), 2)
-        merged = hs.rrf_merge([hits, [hits[1]]], max_results=5)
+    def test_rrf_merge(self):
+        list_a = [
+            {"url": "https://a.example/1", "title": "One", "snippet": "Desc 1", "engine": "duckduckgo"},
+            {"url": "https://b.example/2", "title": "Two", "snippet": "Desc 2", "engine": "duckduckgo"},
+        ]
+        merged = hs.rrf_merge([list_a, [list_a[1]]], max_results=5)
         self.assertEqual(merged[0]["url"], "https://b.example/2")
 
     def test_blocklist_parent_domain_matching(self):
@@ -93,18 +89,21 @@ class TestHeadlessSearch(unittest.TestCase):
         self.assertTrue(hs.is_blocked_host("https://spam.example/x", hagezi=set(), distrust={"spam.example"}))
         self.assertFalse(hs.is_blocked_host("https://docs.python.org/3/", hagezi={"bad.example"}, distrust=set()))
 
-    def test_scout_falls_back_to_bing_rss_and_filters_blocked(self):
-        rss = (
-            "<rss><channel>"
-            "<item><title>Good</title><link>https://docs.python.org/3/</link><description>Official docs</description></item>"
-            "<item><title>Blocked</title><link>https://tracker.bad.example/</link><description>Tracker</description></item>"
-            "</channel></rss>"
-        ).encode("utf-8")
+    def test_scout_falls_back_to_anysearch_and_filters_blocked(self):
+        any_payload = json.dumps({
+            "code": 0,
+            "data": {
+                "results": [
+                    {"title": "Good", "url": "https://docs.python.org/3/", "snippet": "Official docs"},
+                    {"title": "Blocked", "url": "https://tracker.bad.example/", "snippet": "Tracker"},
+                ]
+            },
+        }).encode("utf-8")
 
-        def fake_fetch(url, headers=None, timeout=15, max_bytes=2097152):
+        def fake_fetch(url, headers=None, timeout=15, max_bytes=2097152, method="GET", body=None):
             if "duckduckgo.com" in url:
                 return url, 202, {}, b"<html>blocked</html>"
-            return url, 200, {}, rss
+            return url, 200, {}, any_payload
 
         sb = hs.get_se_bridge()
         with mock.patch.object(sb, "ssrf_safe_fetch", side_effect=fake_fetch), \

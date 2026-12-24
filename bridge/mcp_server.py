@@ -23,7 +23,7 @@ TOOLS = [
         "description": (
             "Headless web, news, code, package, and paper search with SSRF protection, "
             "blocklist filtering, RRF fusion, and local neural/geometric reranking when models are installed. "
-            "Leave `engines` omitted for general web search (DuckDuckGo with Bing RSS fallback)."
+            "Leave `engines` omitted for general web search (DuckDuckGo with AnySearch fallback)."
         ),
         "inputSchema": {
             "type": "object",
@@ -35,7 +35,7 @@ TOOLS = [
                         "type": "string",
                         "enum": [
                             "duckduckgo",
-                            "bing-rss",
+                            "anysearch",
                             "wikipedia",
                             "arxiv",
                             "github",

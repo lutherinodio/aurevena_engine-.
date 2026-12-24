@@ -781,11 +781,11 @@ export async function executeSearch(args, validatedQuery, retryState) {
     } catch (e) { /* keep existing results */ }
   }
   if (!merge && !siteFilter && (!engFilter || !engFilter.explicit) && results.length > 0 && (cleanPrimaryCount < Math.min(4, maxResults) || results.length < Math.min(10, maxResults))) {
-    // Fill short SERPs up to maxResults using bing-rss / Wikipedia; restrict
+    // Fill short SERPs up to maxResults using Wikipedia / EuropePMC; restrict
     // biomedical Europe PMC augmentation to queries with life-science cues.
     const augCandidates = nonAsciiQuery
-      ? ['wikipedia', 'bing-rss']
-      : (BIOMED_QUERY_RE.test(query) ? ['bing-rss', 'wikipedia', 'europepmc'] : ['bing-rss', 'wikipedia']);
+      ? ['wikipedia']
+      : (BIOMED_QUERY_RE.test(query) ? ['wikipedia', 'europepmc'] : ['wikipedia']);
     for (const augName of augCandidates) {
       if (results.length >= maxResults && cleanPrimaryCount >= Math.min(4, maxResults)) break;
       if (engine === augName || (engFilter && !engFilter.allowed.includes(augName))) continue;

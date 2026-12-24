@@ -507,10 +507,9 @@ async function _searchDdgTab(query, maxResults, lang, _isDistilledRetry, freshne
     let payload = await extractOnce();
     let list = payload && Array.isArray(payload.results) ? payload.results : [];
     let pt = (payload && payload.pageTitle) || info.title || 'unknown';
-    const maxPolls = _useFull ? 10 : 1;
+    const maxPolls = 10;
     for (let p = 0; p < maxPolls && list.length === 0 && !/anomaly|captcha|robot|just a moment/i.test(pt); p++) {
-      if (!_useFull && pt.trim() !== 'DuckDuckGo') break;
-      await sleep(_useFull ? 250 : 400);
+      await sleep(250);
       payload = await extractOnce();
       list = payload && Array.isArray(payload.results) ? payload.results : [];
       pt = (payload && payload.pageTitle) || info.title || 'unknown';

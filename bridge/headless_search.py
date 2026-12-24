@@ -217,25 +217,6 @@ def parse_ddg_html(html_text, max_results=10):
     return parser.results[:max_results]
 
 
-def parse_bing_rss(xml_text, max_results=10):
-    root = ET.fromstring(xml_text)
-    out = []
-    for item in root.findall(".//item"):
-        title = (item.findtext("title") or "").strip()
-        link = (item.findtext("link") or "").strip()
-        desc = (item.findtext("description") or "").strip()
-        if link.startswith(("http://", "https://")):
-            out.append({
-                "url": link,
-                "title": title or link,
-                "snippet": " ".join(desc.split()),
-                "engine": "bing-rss",
-            })
-        if len(out) >= max_results:
-            break
-    return out
-
-
 def _fetch_text(url, timeout=15, headers=None, max_bytes=2 * 1024 * 1024):
     sb = get_se_bridge()
     req_headers = {"Accept-Language": "en-US,en;q=0.9"}
@@ -303,17 +284,6 @@ def search_anysearch(query, max_results=10):
                 "engine": "anysearch",
             })
         return hits[:max_results], None
-    except Exception as e:
-        return [], str(e)
-
-
-def search_bing_rss(query, max_results=10):
-    url = "https://www.bing.com/search?" + urllib.parse.urlencode({"q": query, "format": "rss", "count": max_results})
-    try:
-        _, status, _, body = _fetch_text(url, timeout=12)
-        if status != 200:
-            return [], f"bing-rss HTTP {status}"
-        return parse_bing_rss(body, max_results=max_results), None
     except Exception as e:
         return [], str(e)
 
@@ -595,7 +565,7 @@ def headless_read_one(url, query="", max_chars=8000, offset=0, distill=False):
 
 
 SUPPORTED_ENGINES = frozenset({
-    "duckduckgo", "bing-rss", "anysearch", "wikipedia", "arxiv",
+    "duckduckgo", "anysearch", "wikipedia", "arxiv",
     "github", "npm", "hacker-news", "openalex", "stackexchange",
 })
 VALID_FORMATS = ("readable", "auto")
@@ -731,7 +701,6 @@ def headless_scout(args):
 
     engine_map = {
         "duckduckgo": lambda: search_duckduckgo(query, max_results, freshness=freshness, news=news),
-        "bing-rss": lambda: search_bing_rss(query, max_results),
         "anysearch": lambda: search_anysearch(query, max_results),
         "wikipedia": lambda: search_wikipedia(query, max_results, lang=lang),
         "arxiv": lambda: search_arxiv(query, max_results),
@@ -761,12 +730,6 @@ def headless_scout(args):
                 lists.append(hits)
             if err:
                 errors["duckduckgo"] = err
-        if (merge or not lists) and "bing-rss" not in exclude:
-            hits, err = engine_map["bing-rss"]()
-            if hits:
-                lists.append(hits)
-            if err:
-                errors["bing-rss"] = err
         if (merge or not lists) and "anysearch" not in exclude:
             hits, err = engine_map["anysearch"]()
             if hits:
