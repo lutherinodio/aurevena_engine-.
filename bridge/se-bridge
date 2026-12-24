@@ -707,6 +707,26 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/issue":
                 out = submit_github_issue(data)
                 self._send(200, {"ok": True, **out})
+            elif path == "/scout":
+                if BASE_DIR not in sys.path:
+                    sys.path.insert(0, BASE_DIR)
+                import headless_search as hs
+                try:
+                    out = hs.headless_scout(data)
+                except ValueError as e:
+                    self._send(400, {"ok": False, "error": str(e)})
+                    return
+                self._send(200, {"ok": True, "text": out} if isinstance(out, str) else out)
+            elif path == "/read":
+                if BASE_DIR not in sys.path:
+                    sys.path.insert(0, BASE_DIR)
+                import headless_search as hs
+                try:
+                    out = hs.headless_read(data)
+                except ValueError as e:
+                    self._send(400, {"ok": False, "error": str(e)})
+                    return
+                self._send(200, {"ok": True, "text": out} if isinstance(out, str) else out)
             elif path == "/mcp":
                 if BASE_DIR not in sys.path:
                     sys.path.insert(0, BASE_DIR)

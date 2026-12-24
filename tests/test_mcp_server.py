@@ -212,6 +212,33 @@ class TestCuplivoStreamableHttp(unittest.TestCase):
             with urllib.request.urlopen(req_opt, timeout=5) as resp:
                 self.assertEqual(resp.status, 204)
                 self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "*")
+
+            # REST /scout (400 on anomalous query, 200 on valid mocked query)
+            rest_scout = f"http://127.0.0.1:{port}/scout"
+            with self.assertRaises(urllib.error.HTTPError) as ctx_bad:
+                urllib.request.urlopen(
+                    urllib.request.Request(rest_scout, data=b'{"query":"hi"}', headers=headers, method="POST"),
+                    timeout=5,
+                )
+            self.assertEqual(ctx_bad.exception.code, 400)
+
+            with mock.patch.object(hs, "headless_scout", return_value={"ok": True, "query": "python asyncio", "results": []}):
+                with urllib.request.urlopen(
+                    urllib.request.Request(rest_scout, data=b'{"query":"python asyncio","format":"auto"}', headers=headers, method="POST"),
+                    timeout=5,
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertTrue(json.loads(resp.read().decode("utf-8"))["ok"])
+
+            # REST /read
+            rest_read = f"http://127.0.0.1:{port}/read"
+            with mock.patch.object(hs, "headless_read", return_value="## Ex\nhello"):
+                with urllib.request.urlopen(
+                    urllib.request.Request(rest_read, data=b'{"url":"https://example.com"}', headers=headers, method="POST"),
+                    timeout=5,
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(json.loads(resp.read().decode("utf-8"))["text"], "## Ex\nhello")
         finally:
             sb.TOKEN = old_tok
             server.shutdown()
