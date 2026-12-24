@@ -9,7 +9,7 @@
     "en": "Web, code, and paper search plus page/PDF/YouTube reading.",
     "zh": "网页、代码与学术搜索，支持网页/PDF/YouTube 阅读。"
   },
-  "version": "1.33.9",
+  "version": "1.34.0",
   "api": 1,
   "runtime": "js",
   "entry": "cuplivo/main.js",

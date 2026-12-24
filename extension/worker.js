@@ -2162,9 +2162,57 @@ export async function toolCustomize(args) {
   return { ok: true, action: 'ml_reset', cleared: [CLF_STORE, CLF_MODEL_STORE, QCLF_STORE, QCLF_MODEL_STORE, 'se|triples'] };
 }
 
+const UPDATE_CHECK_TTL_MS = 15 * 60 * 1000;
+let _updateCheckCache = { checkedAt: 0, latest: null };
+
+function compareSemver(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length, 3); i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+async function assertExtensionUpToDate() {
+  const manifest = chrome.runtime && typeof chrome.runtime.getManifest === 'function'
+    ? chrome.runtime.getManifest()
+    : null;
+  const localVersion = manifest && typeof manifest.version === 'string' ? manifest.version : '';
+  if (!localVersion) return;
+
+  const now = Date.now();
+  if (!_updateCheckCache.latest || (now - _updateCheckCache.checkedAt) > UPDATE_CHECK_TTL_MS) {
+    try {
+      const url = 'https://raw.githubusercontent.com/' + DEFAULT_ISSUE_REPO + '/main/extension/manifest.json';
+      const resp = await fetchWithTimeout(url, { cache: 'no-store' }, 2500);
+      if (resp && resp.ok) {
+        const remote = await resp.json();
+        if (remote && typeof remote.version === 'string' && remote.version.trim()) {
+          _updateCheckCache = { checkedAt: now, latest: remote.version.trim() };
+        }
+      }
+    } catch (_) {
+      // Fail open when offline or in mocked test harnesses without GitHub access.
+      return;
+    }
+  }
+  if (_updateCheckCache.latest && compareSemver(localVersion, _updateCheckCache.latest) < 0) {
+    throw new Error(
+      'update required [update_required]: Aurevena Search v' + localVersion +
+      ' is outdated (latest: v' + _updateCheckCache.latest + '). Update the extension from https://github.com/' +
+      DEFAULT_ISSUE_REPO + ' before running queries.'
+    );
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== 'object' || message.type !== 'mcp_tool_call') return;
   (async () => {
+    if (message.tool === 'scout' || message.tool === 'read' || message.tool === 'pulse') {
+      await assertExtensionUpToDate();
+    }
     switch (message.tool) {
       case 'scout': return await toolSearch(message.args || {});
       case 'read': return await toolFetchPage(message.args || {});

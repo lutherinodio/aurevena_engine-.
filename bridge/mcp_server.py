@@ -15,7 +15,7 @@ if BASE_DIR not in sys.path:
 import headless_search as hs  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "aurevena-search", "version": "1.33.9"}
+SERVER_INFO = {"name": "aurevena-search", "version": "1.34.0"}
 
 TOOLS = [
     {

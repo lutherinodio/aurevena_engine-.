@@ -2,7 +2,7 @@
 
 **Search the web without API keys. Read pages without noise. Rerank locally without leaving your machine.**
 
-[![Version](https://img.shields.io/badge/version-v1.33.9-0ea5e9)](#commands-extensionmanifestjson)
+[![Version](https://img.shields.io/badge/version-v1.34.0-0ea5e9)](#commands-extensionmanifestjson)
 [![CI](https://github.com/lutherinodio/aurevena_engine-./actions/workflows/ci.yml/badge.svg)](https://github.com/lutherinodio/aurevena_engine-./actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-22c55e)](LICENSE)
 [![Bridge](https://img.shields.io/badge/se--bridge-127.0.0.1%3A8771-f59e0b)](#local-bridge-se-bridge-1270018771)
