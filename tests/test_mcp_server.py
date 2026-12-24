@@ -188,12 +188,20 @@ class TestHeadlessSearch(unittest.TestCase):
         self.assertEqual(cmds["phrases"], ["event loop"])
 
         sample = [
+            {"url": "https://docs.python.org/3/library/asyncio-task.html", "title": "Coroutines", "snippet": "tasks"},
             {"url": "https://docs.python.org/3/library/asyncio.html", "title": "asyncio event loop", "snippet": "good"},
             {"url": "https://docs.python.org/3/library/old.html", "title": "asyncio deprecated", "snippet": "event loop"},
             {"url": "https://other.org/asyncio.html", "title": "asyncio event loop", "snippet": "wrong site"},
         ]
         kept = hs.apply_query_commands(sample, cmds)
-        self.assertEqual([r["url"] for r in kept], ["https://docs.python.org/3/library/asyncio.html"])
+        # Hard filters drop other.org and -deprecated; intitle:/phrase boost asyncio.html first without starving results
+        self.assertEqual(
+            [r["url"] for r in kept],
+            [
+                "https://docs.python.org/3/library/asyncio.html",
+                "https://docs.python.org/3/library/asyncio-task.html",
+            ],
+        )
 
         # Vector wall deduplicates cross-engine near-identical vectors
         sb = hs.get_se_bridge()

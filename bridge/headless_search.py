@@ -265,10 +265,10 @@ def parse_query_commands(query):
 
 
 def apply_query_commands(results, cmds):
-    """Enforce compound query operators across engines that ignore them."""
+    """Enforce hard operators (site:, -exclude, filetype:) and rank-boost soft ones."""
     if not any(cmds.values()):
         return results
-    out = []
+    hard = []
     for r in results:
         url = r.get("url", "")
         parsed = urllib.parse.urlparse(url)
@@ -278,18 +278,20 @@ def apply_query_commands(results, cmds):
         blob = f"{title_low} {snip_low} {url.lower()}"
         if cmds["sites"] and not any(host == s or host.endswith("." + s) for s in cmds["sites"]):
             continue
-        if cmds["intitle"] and not all(t in title_low for t in cmds["intitle"]):
-            continue
-        if cmds["inurl"] and not all(u in url.lower() for u in cmds["inurl"]):
-            continue
         if cmds["filetype"] and not any(parsed.path.lower().endswith("." + ft.lstrip(".")) for ft in cmds["filetype"]):
             continue
         if cmds["exclude"] and any(ex in blob for ex in cmds["exclude"]):
             continue
-        if cmds["phrases"] and not any(p in blob for p in cmds["phrases"]):
-            continue
-        out.append(r)
-    return out
+        boost = 0
+        if cmds["intitle"] and all(t in title_low for t in cmds["intitle"]):
+            boost += 2
+        if cmds["inurl"] and all(u in url.lower() for u in cmds["inurl"]):
+            boost += 2
+        if cmds["phrases"] and all(p in blob for p in cmds["phrases"]):
+            boost += 2
+        hard.append((boost, r))
+    hard.sort(key=lambda pair: pair[0], reverse=True)
+    return [r for _, r in hard]
 
 
 def vector_wall_partition(query, results, sim_threshold=0.92):
