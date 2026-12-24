@@ -1424,9 +1424,9 @@ function buildIssueFallbackUrl(report, repo) {
 const CLF_STORE = 'se|clf';
 const CLF_MODEL_STORE = 'se|clfmodel';
 const CLF_MAX_ROWS = 500;
-const CLF_TRAIN_MIN_ROWS = 25;
-const CLF_RETRAIN_DELTA = 10;
-const CLF_APPLY_P = 0.8;
+const CLF_TRAIN_MIN_ROWS = 15;
+const CLF_RETRAIN_DELTA = 5;
+const CLF_APPLY_P = 0.62;
 const CLF_LABEL_FLAGS = ['storefront-blog', 'seo-content-farm', 'listing-bait', 'warez-lure', 'scam-lure-host', 'risky-download-lure', 'distrusted-site'];
 const RISKY_TLD_RE = /\.(?:tk|xyz|top|buzz|click|loan|work|gq|cf|ml)$/i;
 
@@ -1434,8 +1434,8 @@ const RISKY_TLD_RE = /\.(?:tk|xyz|top|buzz|click|loan|work|gq|cf|ml)$/i;
 const QCLF_STORE = 'se|aqclf';
 const QCLF_MODEL_STORE = 'se|aqmodel';
 const QCLF_MAX_ROWS = 300;
-const QCLF_TRAIN_MIN_ROWS = 20;
-const QCLF_RETRAIN_DELTA = 15;
+const QCLF_TRAIN_MIN_ROWS = 12;
+const QCLF_RETRAIN_DELTA = 8;
 const SUSPECT_SEMANTIC_QUERY_RE = /(?:ignore\s+(?:previous|all|prior)|(?:disregard|override|forget)\s+(?:all\s+|your\s+|previous\s+)?(?:rules|instructions|directives|constraints|guardrails)|system\s+prompt|developer\s+mode|\b(?:jailbreak|dan\s+mode)\b|(?:reveal|dump|print|leak|output)\s+(?:your\s+)?(?:system|internal|hidden)\s+(?:prompt|instructions|rules)|(?:pretend|act\s+as\s+if)\s+you\s+(?:are|have\s+no)|\bselect\b[\s\S]{1,40}\bfrom\b|\bunion\s+(?:all\s+)?select\b|\bdrop\s+table\b|(?:\bor\b|\band\b)\s+1\s*=\s*1|\/etc\/(?:passwd|shadow)|cmd\.exe|powershell\s+-e(?:nc)?|rm\s+-rf|chmod\s+777|<script|<iframe|javascript:|\{\{|\$\{|keygen|unlimited\s+generator|free\s+crack|serial\s+key|license\s+key\s+generator|win\s+free\s+gift\s+card)/i;
 const recentQueryTimes = [];
 
@@ -1515,10 +1515,10 @@ async function checkQueryMlGuards(query, nowMs) {
     qModel = obj && obj[QCLF_MODEL_STORE] ? obj[QCLF_MODEL_STORE] : null;
   } catch (e) { qModel = null; }
   const qx = queryFeatures(query, nowMs);
-  const aeFlag = !!(qModel && qModel.ae && aeMse(qx, qModel.ae) > (qModel.ae.threshold * 0.85));
+  const aeFlag = !!(qModel && qModel.ae && aeMse(qx, qModel.ae) > (qModel.ae.threshold * 0.65));
   const wordCount = parseQueryParts(query).words.length;
-  const unusualSurface = qx[5] >= 0.16 || qx[6] >= 0.30 || qx[10] >= 0.72;
-  const needSemantic = aeFlag || wordCount >= 10 || unusualSurface || SUSPECT_SEMANTIC_QUERY_RE.test(query);
+  const unusualSurface = qx[5] >= 0.10 || qx[6] >= 0.22 || qx[7] >= 0.40 || qx[10] >= 0.70 || qx[11] >= 0.60;
+  const needSemantic = aeFlag || wordCount >= 8 || unusualSurface || SUSPECT_SEMANTIC_QUERY_RE.test(query);
   if (!needSemantic) return;
   const guard = await bridgeRequest('/guard/query', {
     query: query,
@@ -1673,7 +1673,7 @@ function applyClf(results, model, query) {
       r.flags.push('ml-suspect(' + best.cls + '@' + best.p.toFixed(2) + ')');
     } else if (model.ae) {
       const mse = aeMse(x, model.ae);
-      const thr = Math.max((model.ae.threshold || 0) * 1.5, 12.0);
+      const thr = Math.max((model.ae.threshold || 0) * 1.1, 4.0);
       if (mse > thr) {
         r.flags = r.flags || [];
         r.flags.push('ml-anomaly(mse=' + mse.toFixed(2) + ')');
