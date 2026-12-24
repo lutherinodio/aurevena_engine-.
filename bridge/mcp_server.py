@@ -28,7 +28,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "minLength": 2, "maxLength": 400},
+                "query": {"type": "string", "minLength": 7, "maxLength": 400},
                 "engines": {
                     "type": "array",
                     "items": {

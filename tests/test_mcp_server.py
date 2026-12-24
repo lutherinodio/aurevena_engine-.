@@ -138,7 +138,7 @@ class TestHeadlessSearch(unittest.TestCase):
             self.assertEqual(yt_out["documents"][0]["text"], "hello world")
 
     def test_validate_scout_query_and_anysearch_parser(self):
-        for bad in ("hi", "https://example.com", "@alice", "aaaaaaa", "please help me"):
+        for bad in ("hi", "https://example.com", "@alice", "aaaaaaa", "please help me", "東京", "東京の天気"):
             with self.assertRaises(ValueError):
                 hs.validate_scout_query(bad)
         self.assertEqual(hs.validate_scout_query("python asyncio"), "python asyncio")

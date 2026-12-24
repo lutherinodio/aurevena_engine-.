@@ -714,7 +714,7 @@ function parseYouTubeWatchHtml(html, yt, status) {
   if (mf.category) lines.push('- **Category**: ' + mf.category);
   if (capLangs.length) lines.push('- **Captions**: ' + capLangs.join(', '));
   if (desc) lines.push('', '## Description', '', desc);
-  lines.push('', '## Transcript', '', 'Timed transcripts run via `~/se-bridge/se-bridge` (`yt-dlp`) when the native helper is running (in-worker YouTube `timedtext` is blocked by the `pot` gate).');
+  lines.push('', '## Transcript', '', 'Timed transcripts run via `se-bridge` (`scripts/start-bridge.sh`, `yt-dlp`) when the native helper is running (in-worker YouTube `timedtext` is blocked by the `pot` gate).');
   const fullText = lines.join('\n').trim();
   const links = [];
   const seen = new Set();
@@ -1170,13 +1170,13 @@ export async function fetchPageDocument(parsed, format, options) {
           }
         }
       }
-      throw new Error('youtube player data unavailable (bot-gated watch page) for ' + yt.canonical + ' — start ~/se-bridge/se-bridge for yt-dlp transcripts');
+      throw new Error('youtube player data unavailable (bot-gated watch page) for ' + yt.canonical + ' — start se-bridge via scripts/start-bridge.sh for yt-dlp transcripts');
     }
     const ytGate = detectBotGate(yResp, yHtml);
     if (ytGate) {
       throw new Error('HTTP ' + yResp.status + ' ' + ytGate + ' (anti-bot/CAPTCHA gate cannot be bypassed) for ' + yt.canonical);
     }
-    throw new Error('HTTP ' + yResp.status + ' from ' + hostOf(yt.canonical) + ' (youtube watch page unavailable; start ~/se-bridge/se-bridge for yt-dlp transcripts)');
+    throw new Error('HTTP ' + yResp.status + ' from ' + hostOf(yt.canonical) + ' (youtube watch page unavailable; start se-bridge via scripts/start-bridge.sh for yt-dlp transcripts)');
   }
 
   const xPost = xStatusTarget(parsed);
@@ -1491,7 +1491,7 @@ async function parseFetchedBody(parsed, finalRespUrl, status, contentType, body,
     }
     if (resp.ok) {
       cancelBody();
-      throw new Error('unsupported content type: application/pdf (start ~/se-bridge/se-bridge for pypdf extraction)');
+      throw new Error('unsupported content type: application/pdf (start se-bridge via scripts/start-bridge.sh for pypdf extraction)');
     }
   }
   if (resp.ok && resp.status !== 202 && contentType && !/text\/|html|json|xml|javascript|yaml|toml|csv|ndjson/i.test(contentType)) {

@@ -251,7 +251,7 @@ const sandbox = {
                 title: 'How asyncio works',
                 url: 'https://www.google.com/goto?url=CAES_DOCS',
                 snippet: 'Guide to asyncio tasks and event loops.',
-                age: 'Oct 24, 2026',
+                age: '2 days ago',
                 sitelinks: [
                   { title: 'Coroutines and Tasks', url: 'https://www.google.com/goto?url=CAES_SITELINK' },
                   { title: 'Private Sitelink', url: 'https://www.google.com/goto?url=CAES_PRIVATE' }
@@ -350,7 +350,8 @@ const gRes = await callTool('scout', {
 assert.equal(gRes.engine, 'google');
 assert.ok(!lastGoogleTabUrl.includes('udm=14') && lastGoogleTabUrl.includes('tbs=qdr:w'));
 assert.equal(gRes.results.length, 2, 'SSRF and gated 302 targets dropped; clean 302 + direct URL kept');
-assert.ok(gRes.results.some(r => r.url === 'https://docs.python.org/3/howto/asyncio.html' && r.date === '2026-10-24'));
+const recentExpectedDate = new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 10);
+assert.ok(gRes.results.some(r => r.url === 'https://docs.python.org/3/howto/asyncio.html' && r.date === recentExpectedDate));
 assert.ok(gRes.results.some(r => r.url === 'https://www.youtube.com/watch?v=directSurlTest'));
 const docsRow = gRes.results.find(r => r.url === 'https://docs.python.org/3/howto/asyncio.html');
 assert.equal(docsRow.sitelinks.length, 1);

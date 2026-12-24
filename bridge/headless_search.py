@@ -58,7 +58,8 @@ def validate_scout_query(query):
     words = [w.lower() for w in re.findall(r"[A-Za-z0-9_+#.-]+", without_ops)]
     alnum_len = len(re.sub(r"[^A-Za-z0-9]", "", without_ops))
     cjk_count = len(re.findall(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]", without_ops))
-    if cjk_count >= 3:
+    total_chars = len(re.sub(r"[^\w]", "", without_ops))
+    if cjk_count >= 1 and cjk_count >= total_chars * 0.4:
         if cjk_count < (4 if has_site else 8):
             raise ValueError("query rejected [anomaly:sparse-cjk]: expand short CJK query")
         return q

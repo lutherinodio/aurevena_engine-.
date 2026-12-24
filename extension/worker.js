@@ -33,6 +33,7 @@ import {
   authoritativeQuery,
   buildQueryRewriteHint,
   buildWeightedQueryTokens,
+  isWithinFreshnessWindow,
   charBigramRatio,
   codeRepoSlug,
   dedupeTitleKey,
@@ -418,10 +419,13 @@ async function vetHostsViaBridge(results) {
 
 const RISKY_VERIFY_RE = /^(?:cloaked-redirect|warez-lure|scam-lure-host|risky-download-lure|brand-ride-)/;
 
-async function buildNewsValue(newsOut, query, lang, verify, trustMap, context, freshness, elapsedMs, merge, engFilter) {
+async function buildNewsValue(newsOut, query, lang, verify, trustMap, context, freshness, elapsedMs, merge, engFilter, strictFreshness = false) {
   const nowMs = Date.now();
   let taggedNews = newsOut.results.map(r => Object.assign({ source_engine: r.source_engine || newsOut.engine }, r));
   normalizeResultDates(taggedNews, nowMs);
+  if (strictFreshness && freshness) {
+    taggedNews = taggedNews.filter(r => isWithinFreshnessWindow(r.date, freshness, nowMs));
+  }
   assessLinks(taggedNews, query);
   applyDistrust(taggedNews, trustMap);
   await vetHostsViaBridge(taggedNews);
@@ -544,7 +548,7 @@ export async function executeSearch(args, validatedQuery, retryState) {
     const newsResults = newsOut.results;
     const hasWebAlternative = !engFilter || engFilter.allowed.some(n => n !== 'google-news');
     if (newsResults.length >= Math.min(3, maxResults) || (newsExplicit && newsResults.length > 0) || (!hasWebAlternative && newsResults.length > 0)) {
-      const value = await buildNewsValue(newsOut, query, lang, verify, await getDistrust(), context, freshness, Date.now() - startedAt, merge, engFilter);
+      const value = await buildNewsValue(newsOut, query, lang, verify, await getDistrust(), context, freshness, Date.now() - startedAt, merge, engFilter, !!rawFresh);
       await cachePut(cacheKey, value);
       return value;
     }
@@ -590,7 +594,7 @@ export async function executeSearch(args, validatedQuery, retryState) {
   const explicitSe = seSiteExplicit || !!(engFilter && engFilter.explicit && engFilter.allowed.includes('stackexchange'));
   const explicitHn = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('hacker-news'));
   const seEntry = { name: 'stackexchange', kind: 'api', run: () => searchStackExchange(apiKwQuery, maxResults, seSite) };
-  const rankOpts = { newsMode, freshness, contextTokens, demotedHosts: getDemotedHosts() };
+  const rankOpts = { newsMode, freshness, strictFreshness: !!rawFresh, contextTokens, demotedHosts: getDemotedHosts() };
   let chain = [
     ...(explicitBrave ? [{ name: 'brave', kind: 'primary', run: () => searchBrave(query, poolSize) }] : []),
     ...(explicitGoogle ? [{ name: 'google', kind: 'browser', run: () => searchGoogleBrowser(query, poolSize, lang, freshness, page) }] : []),

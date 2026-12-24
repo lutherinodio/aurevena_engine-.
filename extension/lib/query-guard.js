@@ -378,7 +378,7 @@ export function validateSearchQuery(query) {
   }
 
   const hasPunctClause = /[?？:：;；]/.test(q);
-  const isCjkDominant = cjkCount >= Math.max(3, alnumLen * 0.4);
+  const isCjkDominant = cjkCount >= 1 && cjkCount >= alnumLen * 0.4;
   if (isCjkDominant) {
     // 8 chars is a legitimate short CJK query ("最新 ニュース 東京"); site-scoped
     // wiki/wikidot queries already constrain the search space via siteFilter.
@@ -1182,6 +1182,19 @@ export function dedupeTitleKey(r) {
   return slug ? sig + '|' + slug : sig;
 }
 
+export function freshnessWindowDays(freshness) {
+  const f = String(freshness || '').toLowerCase();
+  return f === 'day' ? 2 : f === 'week' ? 8 : f === 'month' ? 32 : f === 'year' ? 366 : 0;
+}
+
+export function isWithinFreshnessWindow(dateStr, freshness, nowMs = Date.now()) {
+  const winDays = freshnessWindowDays(freshness);
+  if (!winDays || !dateStr) return true;
+  const ms = parseDateToMs(dateStr);
+  if (!Number.isFinite(ms)) return true;
+  return ((nowMs - ms) / 864e5) <= winDays;
+}
+
 export function rankPrimaryResults(query, results, maxResults, options) {
   if (!Array.isArray(results) || results.length === 0) return [];
   const nowMs = (options && options.nowMs) || Date.now();
@@ -1251,11 +1264,12 @@ export function rankPrimaryResults(query, results, maxResults, options) {
     const freshBoost = recencyScore(r, nowMs, timeSensitive);
     let freshnessMismatchPenalty = 0;
     const reqFresh = options && options.freshness ? String(options.freshness) : '';
-    const freshWinDays = reqFresh === 'day' ? 2 : reqFresh === 'week' ? 9 : reqFresh === 'month' ? 35 : reqFresh === 'year' ? 380 : 0;
+    const freshWinDays = freshnessWindowDays(reqFresh);
     if (freshWinDays > 0 && r.date) {
       const rMs = parseDateToMs(r.date);
       if (Number.isFinite(rMs)) {
         const ageDays = (nowMs - rMs) / 864e5;
+        if (options && options.strictFreshness && ageDays > freshWinDays) continue;
         if (ageDays > freshWinDays * 2) freshnessMismatchPenalty = -1.25;
         else if (ageDays > freshWinDays) freshnessMismatchPenalty = -0.70;
       }
