@@ -29,6 +29,7 @@ import {
 } from './lib/html.js';
 import {
   FILLER_WORDS,
+  ILLEGAL_HARM_QUERY_RE,
   INVISIBLE_RE,
   assessFetchVerdict,
   assessLinks,
@@ -1248,6 +1249,9 @@ export async function toolFetchPage(args) {
   const maxChars = clampInt(args && args.max_chars, 0, 0, 500000, 'max_chars');
   const offset = clampInt(args && args.offset, 0, 0, 5000000, 'offset');
   const query = args && typeof args.query === 'string' ? args.query.trim().slice(0, 200) : '';
+  if (query && ILLEGAL_HARM_QUERY_RE.test(query)) {
+    throw new Error('invalid argument: query rejected [safety:illegal-harm]: illegal, violent, or non-consensual harm queries are blocked');
+  }
   const includeLinks = !!(args && args.include_links === true);
   const hasExplicitFormat = !!(args && args.format !== undefined && args.format !== null && args.format !== '');
   const rawFormat = hasExplicitFormat ? args.format : prefs.default_format;
@@ -1314,6 +1318,9 @@ export async function toolFetchPage(args) {
 export async function toolCheckX(args) {
   const raw = args ? (args.query || args.handle || args.url || '') : '';
   const input = typeof raw === 'string' ? raw.trim().slice(0, 400) : '';
+  if (input && ILLEGAL_HARM_QUERY_RE.test(input)) {
+    throw new Error('invalid argument: query rejected [safety:illegal-harm]: illegal, violent, or non-consensual harm queries are blocked');
+  }
   let xUrl = 'https://x.com/';
   const searchBits = [];
   let statusTarget = null;

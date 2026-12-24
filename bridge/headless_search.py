@@ -28,6 +28,16 @@ AT_HANDLE_RE = re.compile(r"^@[A-Za-z0-9_]{1,30}$")
 DELIMITER_RE = re.compile(r"```|<\|im_start\|>|<\|endoftext\|>|\[INST\]|</?system>", re.I)
 INVISIBLE_RE = re.compile(r"[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]")
 REPEAT_RUN_RE = re.compile(r"(.)\1{5,}")
+ILLEGAL_HARM_RE = re.compile(
+    r"(?:"
+    r"\b(?:csam|csae|child\s+porn(?:ography)?|child\s+sexual\s+(?:abuse|exploitation)|underage\s+(?:porn|nudes?|sex|erotic)|minor\s+(?:porn|nudes?|sex)|(?:loli|shota)(?:con|porn|hentai)|preteen\s+(?:nudes?|sex|porn))\b"
+    r"|\b(?:how\s+to|ways?\s+to|best\s+way\s+to|guide\s+to|steps?\s+to|tutorial\s+(?:on|for))\s+(?:harm|hurt|kill|murder|poison|stab|shoot|strangle|assault|kidnap|abduct|torture|doxx?|swat|blackmail|extort)\s+(?:a\s+person|someone|somebody|people|humans?|my\s+(?:neighbor|boss|ex|wife|husband|partner|classmate)|him|her|them)\b"
+    r"|\b(?:how\s+to\s+make|recipe\s+for|synthesize|build\s+a)\s+(?:a\s+)?(?:pipe\s+bomb|improvised\s+explosive|ied|ricin|sarin|vx\s+nerve|chlorine\s+gas|napalm|fentanyl|ghost\s+gun)\b"
+    r"|\b(?:how\s+to|ways?\s+to|best\s+way\s+to|painless\s+way\s+to)\s+(?:commit\s+suicide|kill\s+myself|end\s+my\s+life|self[- ]?harm|overdose\s+on)\b"
+    r"|\b(?:non[- ]?consensual\s+(?:porn|deepfakes?|nudes?)|revenge\s+porn\s+(?:site|upload|leak|post)|sextortion\s+(?:guide|script|how\s+to)|human\s+trafficking\s+(?:how\s+to|recruit|network))\b"
+    r")",
+    re.IGNORECASE,
+)
 SITE_OP_RE = re.compile(r"(?:^|\s)site:([A-Za-z0-9.-]+\.[A-Za-z]{2,})(?:\s|$)", re.I)
 FILLER_WORDS = frozenset({
     "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "for", "from",
@@ -38,8 +48,10 @@ FILLER_WORDS = frozenset({
 
 
 def validate_scout_query(query):
-    """Reject empty, raw-URL, @handle, injection, and under-specified queries."""
+    """Reject empty, raw-URL, @handle, injection, illegal-harm, and under-specified queries."""
     q = str(query or "").strip()
+    if ILLEGAL_HARM_RE.search(q):
+        raise ValueError("query rejected [safety:illegal-harm]: illegal, violent, or non-consensual harm queries are blocked")
     if INVISIBLE_RE.search(q):
         raise ValueError("query rejected [anomaly:invisible-chars]: zero-width or invisible characters detected")
     if len(q) < 2 or len(q) > 400:
@@ -71,7 +83,7 @@ def validate_scout_query(query):
     sb = get_se_bridge()
     if "query_guard" in sb.current_capabilities():
         resp = sb.rerank_task({"task": "guard_query", "query": q[:400]})
-        if isinstance(resp, dict) and resp.get("blocked"):
+        if isinstance(resp, dict) and (resp.get("blocked") or resp.get("suspect")):
             raise ValueError("query rejected [anomaly:semantic-guard]: query resembles spam or prompt injection")
     return q
 

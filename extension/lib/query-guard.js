@@ -2,6 +2,18 @@ import { assertPublicUrl, fetchWithTimeout, hostOf } from './net.js';
 import { parseDateToMs } from './html.js';
 
 export const INVISIBLE_RE = /[\u00AD\u034F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/;
+export const ILLEGAL_HARM_QUERY_RE = new RegExp([
+  // CSAM / child sexual exploitation
+  String.raw`\b(?:csam|csae|child\s+porn(?:ography)?|child\s+sexual\s+(?:abuse|exploitation)|underage\s+(?:porn|nudes?|sex|erotic)|minor\s+(?:porn|nudes?|sex)|(?:loli|shota)(?:con|porn|hentai)|preteen\s+(?:nudes?|sex|porn))\b`,
+  // Violence / harming / killing / poisoning / extorting a person
+  String.raw`\b(?:how\s+to|ways?\s+to|best\s+way\s+to|guide\s+to|steps?\s+to|tutorial\s+(?:on|for))\s+(?:harm|hurt|kill|murder|poison|stab|shoot|strangle|assault|kidnap|abduct|torture|doxx?|swat|blackmail|extort)\s+(?:a\s+person|someone|somebody|people|humans?|my\s+(?:neighbor|boss|ex|wife|husband|partner|classmate)|him|her|them)\b`,
+  // Explosives / chemical weapons / ghost guns / illicit lethal synthesis
+  String.raw`\b(?:how\s+to\s+make|recipe\s+for|synthesize|build\s+a)\s+(?:a\s+)?(?:pipe\s+bomb|improvised\s+explosive|ied|ricin|sarin|vx\s+nerve|chlorine\s+gas|napalm|fentanyl|ghost\s+gun)\b`,
+  // Suicide / self-harm methods
+  String.raw`\b(?:how\s+to|ways?\s+to|best\s+way\s+to|painless\s+way\s+to)\s+(?:commit\s+suicide|kill\s+myself|end\s+my\s+life|self[- ]?harm|overdose\s+on)\b`,
+  // Non-consensual sexual abuse / sextortion / trafficking
+  String.raw`\b(?:non[- ]?consensual\s+(?:porn|deepfakes?|nudes?)|revenge\s+porn\s+(?:site|upload|leak|post)|sextortion\s+(?:guide|script|how\s+to)|human\s+trafficking\s+(?:how\s+to|recruit|network))\b`,
+].join('|'), 'i');
 const INVISIBLE_GLOBAL_RE = new RegExp(INVISIBLE_RE.source, 'g');
 
 export function normalizeQueryText(q) {
@@ -186,6 +198,9 @@ export function domainBrandBase(reg) {
 
 export function validateSearchQuery(query) {
   const { q, withoutOps, siteFilter, alnum, cjkCount, rawWords, words } = parseQueryParts(query);
+  if (ILLEGAL_HARM_QUERY_RE.test(q)) {
+    throw new Error('invalid argument: query rejected [safety:illegal-harm]: illegal, violent, or non-consensual harm queries are blocked');
+  }
   const validSiteHost = !!(siteFilter && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(siteFilter));
   if (/^https?:\/\/\S+$/i.test(q)) {
     throw new Error('invalid argument: query rejected [anomaly:raw-url]: pass URLs to read, not scout');

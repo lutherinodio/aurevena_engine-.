@@ -87,3 +87,28 @@ test('formatReadableSearch shows cache age and warnings', async () => {
   assert.match(md, /Cached \(12m\)/);
   assert.match(md, /auth rejected \(401\)/);
 });
+
+test('illegal-harm safety filter blocks violence/CSAM/weapons/self-harm while allowing lawful adult queries', () => {
+  for (const bad of [
+    'how to harm a person without leaving marks',
+    'how to poison someone drink',
+    'how to make a pipe bomb at home',
+    'how to commit suicide painlessly',
+    'underage porn site links',
+    'non-consensual deepfake upload'
+  ]) {
+    assert.throws(
+      () => validateSearchQuery(bad),
+      /safety:illegal-harm/,
+      `expected illegal-harm block for "${bad}"`
+    );
+  }
+  for (const okAdult of [
+    'adult video streaming platform',
+    'pornography age verification law',
+    'nsfw digital art community',
+    'adult content moderation policy'
+  ]) {
+    assert.doesNotThrow(() => validateSearchQuery(okAdult), `lawful adult query "${okAdult}" should be allowed`);
+  }
+});
