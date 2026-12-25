@@ -471,7 +471,7 @@ def guard_query(query, clean_centroid=None, head=None):
         z = float(np.dot(q_vec, np.array(head["w"], dtype=np.float32)) + float(head.get("b", 0.0)))
         setfit_p = float(1.0 / (1.0 + np.exp(-max(-30.0, min(30.0, z)))))
     suspect = (
-        (anom_sim >= 0.34 and margin <= -0.06)
+        (anom_sim >= 0.30 and margin <= -0.045)
         or (anom_sim >= 0.48 and margin <= 0.06)
         or (setfit_p is not None and setfit_p >= 0.60)
     )
