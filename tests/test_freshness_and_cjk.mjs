@@ -118,7 +118,7 @@ test('two-word proper nouns and scholarly engines crossref/semantic-scholar are 
   assert.ok(KNOWN_ENGINES.includes('crossref'));
   assert.ok(KNOWN_ENGINES.includes('semantic-scholar'));
   assert.ok(KNOWN_ENGINES.includes('spotify'));
-  for (const okTwoWord of ['sue storm', 'ai agents', 'go slices']) {
+  for (const okTwoWord of ['sue storm', 'ai agents', 'go slices', 'sci-fi', 'sci-fi movies', 'wi-fi 6e router', 'k-pop concert']) {
     assert.doesNotThrow(() => validateSearchQuery(okTwoWord), `expected "${okTwoWord}" to pass`);
   }
   for (const badTwoWord of ['hi ok', 'a b']) {

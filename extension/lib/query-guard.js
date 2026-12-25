@@ -492,11 +492,22 @@ export function validateSearchQuery(query) {
   if (words.length >= 3 && specificWeight < 1.0 && substantiveTokens.length / Math.max(words.length, 1) < 0.5) {
     throw new Error('invalid argument: query rejected [anomaly:filler-drowned]: query is mostly filler words — name the subject directly');
   }
+  const hyphenCompounds = withoutOps.match(/\b[A-Za-z0-9]{1,8}(?:-[A-Za-z0-9]{2,8})+\b/g) || [];
+  let hyphenSplitExtra = 0;
+  for (const hc of hyphenCompounds) {
+    const parts = hc.split('-').filter(Boolean);
+    if (parts.length >= 2) hyphenSplitExtra += (parts.length - 1);
+  }
+  const effectiveSubCount = Math.max(1, substantiveTokens.length - hyphenSplitExtra);
+  if (effectiveSubCount === 1 && hyphenCompounds.length === 1 && alnumLen >= 5 && !isKeyboardWalk(alnum.toLowerCase())) {
+    return;
+  }
   if (substantiveTokens.length === 1 && (specificWeight < 0.65 || alnumLen < (validSiteHost ? 3 : 7))) {
     throw new Error('invalid argument: query rejected [anomaly:under-specified]: short/generic query lacks structural specificity — express a complete question or detailed multi-aspect clause');
   }
   const hasQuestionPrefix = /^(?:what|how|why|when|where|who|which|explain|does|do|is|are|can)\b/i.test(withoutOps);
-  const hasContentAnchor = substantiveTokens.some(t => Array.from(t).length >= 4);
+  const hasContentAnchor = substantiveTokens.some(t => Array.from(t).length >= 4)
+    || hyphenCompounds.some(hc => hc.replace(/-/g, '').length >= 5);
   if (/\barxiv:\s*\d{4}\.\d{4,5}(?:v\d+)?\b/i.test(q)
       || (validSiteHost && /(?:^|\.)arxiv\.org$/i.test(siteFilter) && /\b\d{4}\.\d{4,5}(?:v\d+)?\b/.test(withoutOps))) {
     return;
@@ -505,18 +516,18 @@ export function validateSearchQuery(query) {
     ? 1.3
     : ((hasQuestionPrefix && hasContentAnchor && infoBits >= 44)
       ? 1.65
-      : ((substantiveTokens.length === 2 && hasContentAnchor && alnumLen >= 7)
+      : ((effectiveSubCount === 2 && hasContentAnchor && alnumLen >= 7)
         ? 1.65
-        : (substantiveTokens.length <= 2 ? 2.0 : 2.4)));
+        : (effectiveSubCount <= 2 ? 2.0 : 2.4)));
   // Total-entropy floor scales with query length: "rust async" (10 chars,
   // ~29 bits) and "sue storm" (8 chars, ~22 bits) pass, tiny fragments do not.
   const infoFloor = Math.min(minBits, Math.max(validSiteHost ? 16 : 20, Math.round(alnumLen * 2.5)));
-  if (substantiveTokens.length >= 2 && specificWeight < minWeight) {
+  if (effectiveSubCount >= 2 && specificWeight < minWeight) {
     throw new Error('invalid argument: query rejected [anomaly:under-specified]: short/generic query lacks structural specificity — express a complete question or detailed multi-aspect clause');
   }
   // The entropy floor applies to multi-token queries only: a single real
   // term ('github') has naturally low total entropy.
-  if (substantiveTokens.length >= 2 && infoBits < infoFloor) {
+  if (effectiveSubCount >= 2 && infoBits < infoFloor) {
     throw new Error('invalid argument: query rejected [anomaly:under-specified]: short/generic query lacks structural specificity — express a complete question or detailed multi-aspect clause');
   }
 }
