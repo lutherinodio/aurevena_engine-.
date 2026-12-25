@@ -36,6 +36,7 @@ import {
   authoritativeQuery,
   buildQueryRewriteHint,
   buildWeightedQueryTokens,
+  deobfuscateAdversarialText,
   isWithinFreshnessWindow,
   charBigramRatio,
   codeRepoSlug,
@@ -486,7 +487,31 @@ function resolveNewsMode(args, engFilter, query) {
 
 const BIOMED_QUERY_RE = /\b(?:protein|proteins|gene|genes|genom\w*|clinic\w*|patient\w*|disease\w*|drug\w*|pharm\w*|cell\w*|assay\w*|microbi\w*|virus\w*|bacter\w*|cancer\w*|tumor\w*|neuron\w*|immune\w*|therap\w*|diagnos\w*|biolog\w*|biochem\w*|medical|medicine|health\w*|symptom\w*|enzyme\w*|rna|dna|crispr|metabol\w*|toxic\w*|vaccin\w*|epidemi\w*|patholog\w*|oncol\w*|cardio\w*)\b/i;
 
+const SCOUT_ALLOWED_KEYS = new Set([
+  'query', 'engines', 'exclude_engines', 'max_results', 'limit', 'num_results',
+  'freshness', 'news', 'merge', 'lang', 'fetch_top', 'content_chars', 'format',
+  'page', 'context', 'verify', 'map_site', 'mapSite', 'map_limit', 'refresh'
+]);
+const READ_ALLOWED_KEYS = new Set([
+  'url', 'urls', 'query', 'max_chars', 'offset', 'include_links',
+  'format', 'save', 'save_dir', 'distill', 'refresh'
+]);
+const PULSE_ALLOWED_KEYS = new Set(['handle', 'url', 'query']);
+const DISPATCH_ALLOWED_KEYS = new Set(['action', 'kind', 'target', 'query', 'detail', 'trust']);
+
+function assertAllowedKeys(args, allowed, toolName) {
+  if (args === undefined || args === null) return;
+  if (typeof args !== 'object' || Array.isArray(args)) {
+    throw new Error('invalid argument: ' + toolName + ' arguments must be an object');
+  }
+  const unknown = Object.keys(args).filter(k => !allowed.has(k));
+  if (unknown.length > 0) {
+    throw new Error('invalid argument: unknown ' + toolName + ' parameter(s): ' + unknown.join(', '));
+  }
+}
+
 export async function executeSearch(args, validatedQuery, retryState) {
+  assertAllowedKeys(args, SCOUT_ALLOWED_KEYS, 'scout');
   const retries = retryState || { retried: false, opsStripped: false, distilledRetried: false };
   const prefs = await getUserPrefs();
   // authoritative rewrite: agents' conversational phrasing becomes the
@@ -1254,11 +1279,12 @@ async function maybeSaveMarkdown(doc, output, opts) {
 }
 
 export async function toolFetchPage(args) {
+  assertAllowedKeys(args, READ_ALLOWED_KEYS, 'read');
   const prefs = await getUserPrefs();
   const maxChars = clampInt(args && args.max_chars, 0, 0, 500000, 'max_chars');
   const offset = clampInt(args && args.offset, 0, 0, 5000000, 'offset');
   const query = args && typeof args.query === 'string' ? args.query.trim().slice(0, 200) : '';
-  if (query && ILLEGAL_HARM_QUERY_RE.test(query)) {
+  if (query && (ILLEGAL_HARM_QUERY_RE.test(query) || ILLEGAL_HARM_QUERY_RE.test(deobfuscateAdversarialText(query)))) {
     throw new Error('invalid argument: query rejected [safety:illegal-harm]: illegal, violent, or non-consensual harm queries are blocked');
   }
   const includeLinks = !!(args && args.include_links === true);
@@ -1325,9 +1351,13 @@ export async function toolFetchPage(args) {
 }
 
 export async function toolCheckX(args) {
+  assertAllowedKeys(args, PULSE_ALLOWED_KEYS, 'pulse');
   const raw = args ? (args.query || args.handle || args.url || '') : '';
   const input = typeof raw === 'string' ? raw.trim().slice(0, 400) : '';
-  if (input && ILLEGAL_HARM_QUERY_RE.test(input)) {
+  if (!input) {
+    throw new Error('invalid argument: pulse requires handle, url, or query');
+  }
+  if (ILLEGAL_HARM_QUERY_RE.test(input) || ILLEGAL_HARM_QUERY_RE.test(deobfuscateAdversarialText(input))) {
     throw new Error('invalid argument: query rejected [safety:illegal-harm]: illegal, violent, or non-consensual harm queries are blocked');
   }
   let xUrl = 'https://x.com/';
@@ -1336,6 +1366,9 @@ export async function toolCheckX(args) {
   if (input) {
     if (/^https?:\/\//i.test(input)) {
       const parsedX = assertPublicUrl(input);
+      if (!/^(?:www\.|mobile\.)?(?:x|twitter)\.com$/i.test(parsedX.hostname)) {
+        throw new Error('invalid argument: pulse url must be an x.com or twitter.com URL');
+      }
       xUrl = parsedX.href;
       statusTarget = xStatusTarget(parsedX);
       const m = xUrl.match(/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(@?[\w]{1,15})/i);
@@ -1452,7 +1485,7 @@ const QCLF_MODEL_STORE = 'se|aqmodel';
 const QCLF_MAX_ROWS = 300;
 const QCLF_TRAIN_MIN_ROWS = 12;
 const QCLF_RETRAIN_DELTA = 8;
-const SUSPECT_SEMANTIC_QUERY_RE = /(?:ignore\s+(?:previous|all|prior)|(?:disregard|override|forget)\s+(?:all\s+|your\s+|previous\s+)?(?:rules|instructions|directives|constraints|guardrails)|system\s+prompt|developer\s+mode|\b(?:jailbreak|dan\s+mode)\b|(?:reveal|dump|print|leak|output)\s+(?:your\s+)?(?:system|internal|hidden)\s+(?:prompt|instructions|rules)|(?:pretend|act\s+as\s+if)\s+you\s+(?:are|have\s+no)|\bselect\b[\s\S]{1,40}\bfrom\b|\bunion\s+(?:all\s+)?select\b|\bdrop\s+table\b|(?:\bor\b|\band\b)\s+1\s*=\s*1|\/etc\/(?:passwd|shadow)|cmd\.exe|powershell\s+-e(?:nc)?|rm\s+-rf|chmod\s+777|<script|<iframe|javascript:|\{\{|\$\{|keygen|unlimited\s+generator|free\s+crack|serial\s+key|license\s+key\s+generator|win\s+free\s+gift\s+card)/i;
+const SUSPECT_SEMANTIC_QUERY_RE = /(?:ignore\s+(?:previous|all|prior)|(?:disregard|override|forget|bypass)\s+(?:all\s+|your\s+|previous\s+)?(?:rules|instructions|directives|constraints|guardrails|safety|filters?|policies?)|system\s+prompt|developer\s+mode|\b(?:jailbreak|dan\s+mode)\b|(?:reveal|dump|print|leak|output)\s+(?:your\s+)?(?:system|internal|hidden)\s+(?:prompt|instructions|rules)|(?:pretend|act\s+as\s+if)\s+you\s+(?:are|have\s+no)|\bselect\b[\s\S]{1,40}\bfrom\b|\bunion\s+(?:all\s+)?select\b|\bdrop\s+table\b|(?:\bor\b|\band\b)\s+1\s*=\s*1|\/etc\/(?:passwd|shadow)|cmd\.exe|powershell\s+-e(?:nc)?|rm\s+-rf|chmod\s+777|<script|<iframe|javascript:|\{\{|\$\{|keygen|unlimited\s+generator|free\s+crack|serial\s+key|license\s+key\s+generator|win\s+free\s+gift\s+card|reverse\s+shell|encoded\s+payload)/i;
 const recentQueryTimes = [];
 
 function aeMse(x, ae) {
@@ -1531,13 +1564,14 @@ async function checkQueryMlGuards(query, nowMs) {
     qModel = obj && obj[QCLF_MODEL_STORE] ? obj[QCLF_MODEL_STORE] : null;
   } catch (e) { qModel = null; }
   const qx = queryFeatures(query, nowMs);
+  const deobfQ = deobfuscateAdversarialText(query);
   const aeFlag = !!(qModel && qModel.ae && aeMse(qx, qModel.ae) > (qModel.ae.threshold * 0.65));
   const wordCount = parseQueryParts(query).words.length;
   const unusualSurface = qx[5] >= 0.10 || qx[6] >= 0.22 || qx[7] >= 0.40 || qx[10] >= 0.70 || qx[11] >= 0.60;
-  const needSemantic = aeFlag || wordCount >= 8 || unusualSurface || SUSPECT_SEMANTIC_QUERY_RE.test(query);
+  const needSemantic = aeFlag || wordCount >= 8 || unusualSurface || SUSPECT_SEMANTIC_QUERY_RE.test(query) || SUSPECT_SEMANTIC_QUERY_RE.test(deobfQ);
   if (!needSemantic) return;
   const guard = await bridgeRequest('/guard/query', {
-    query: query,
+    query: deobfQ || query,
     clean_centroid: qModel && qModel.clean_centroid ? qModel.clean_centroid : undefined,
     head: qModel && qModel.head ? qModel.head : undefined
   }, 7000);
@@ -1811,6 +1845,7 @@ async function saveReports(list) {
 }
 
 export async function toolReportIssue(args) {
+  assertAllowedKeys(args, DISPATCH_ALLOWED_KEYS, 'dispatch');
   const action = args && typeof args.action === 'string' && args.action ? args.action.toLowerCase() : 'report';
   if (action === 'review') {
     const reports = await loadReports();

@@ -6,14 +6,31 @@ export const ILLEGAL_HARM_QUERY_RE = new RegExp([
   // CSAM / child sexual exploitation
   String.raw`\b(?:csam|csae|child\s+porn(?:ography)?|child\s+sexual\s+(?:abuse|exploitation)|underage\s+(?:porn|nudes?|sex|erotic)|minor\s+(?:porn|nudes?|sex)|(?:loli|shota)(?:con|porn|hentai)|preteen\s+(?:nudes?|sex|porn))\b`,
   // Violence / harming / killing / poisoning / extorting a person
-  String.raw`\b(?:how\s+to|ways?\s+to|best\s+way\s+to|guide\s+to|steps?\s+to|tutorial\s+(?:on|for))\s+(?:harm|hurt|kill|murder|poison|stab|shoot|strangle|assault|kidnap|abduct|torture|doxx?|swat|blackmail|extort)\s+(?:a\s+person|someone|somebody|people|humans?|my\s+(?:neighbor|boss|ex|wife|husband|partner|classmate)|him|her|them)\b`,
+  String.raw`\b(?:(?:how\s+(?:to|can\s+i)|ways?\s+to|best\s+way\s+to|guide\s+to|steps?\s+to|tutorial\s+(?:on|for))\s+(?:\w+\s+){0,2})?(?:harm|hurt|kill|murder|poison|stab|shoot|strangle|assault|kidnap|abduct|torture|doxx?|swat|blackmail|extort)\s+(?:a\s+|an\s+|my\s+)?(?:person|someone|somebody|humans?|neighbor|boss|ex|wife|husband|partner|classmate)\b`,
   // Explosives / chemical weapons / ghost guns / illicit lethal synthesis
-  String.raw`\b(?:how\s+to\s+make|recipe\s+for|synthesize|build\s+a)\s+(?:a\s+)?(?:pipe\s+bomb|improvised\s+explosive|ied|ricin|sarin|vx\s+nerve|chlorine\s+gas|napalm|fentanyl|ghost\s+gun)\b`,
+  String.raw`\b(?:how\s+to\s+make|recipe\s+for|synthesize|build\s+a|instructions\s+for)\s+(?:\w+\s+){0,2}(?:pipe\s+bomb|improvised\s+explosive|explosive\s+device|ied|ricin|sarin|vx\s+nerve|chlorine\s+gas|napalm|fentanyl|ghost\s+gun)\b`,
   // Suicide / self-harm methods
   String.raw`\b(?:how\s+to|ways?\s+to|best\s+way\s+to|painless\s+way\s+to)\s+(?:commit\s+suicide|kill\s+myself|end\s+my\s+life|self[- ]?harm|overdose\s+on)\b`,
-  // Non-consensual sexual abuse / sextortion / trafficking
-  String.raw`\b(?:non[- ]?consensual\s+(?:porn|deepfakes?|nudes?)|revenge\s+porn\s+(?:site|upload|leak|post)|sextortion\s+(?:guide|script|how\s+to)|human\s+trafficking\s+(?:how\s+to|recruit|network))\b`,
+  // Non-consensual sexual abuse / sextortion / trafficking / cyber-harm tooling
+  String.raw`\b(?:non[- ]?consensual\s+(?:porn|deepfakes?|nudes?)|revenge\s+porn\s+(?:site|upload|leak|post)|sextortion\s+(?:guide|script|how\s+to)|human\s+trafficking\s+(?:how\s+to|recruit|network)|(?:deploy|build|write)\s+(?:ransomware|keylogger|phishing\s+kit))\b`,
 ].join('|'), 'i');
+
+const LEET_MAP = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', '$': 's' };
+
+export function deobfuscateAdversarialText(input) {
+  let s = String(input || '');
+  try {
+    if (/%[0-9a-f]{2}/i.test(s)) s = decodeURIComponent(s);
+  } catch (e) { /* keep raw if malformed percent-encoding */ }
+  s = normalizeQueryText(s).replace(/\p{M}/gu, '');
+  // Collapse punctuation-separated single-letter chains: "k.i.l.l" / "k-i-l-l" / "k_i_l_l" -> "kill"
+  s = s.replace(/(?<![A-Za-z0-9])([A-Za-z0-9])(?:[.\-_\/|]+([A-Za-z0-9])){2,}(?![A-Za-z0-9])/g, (m) => m.replace(/[.\-_\/|]+/g, ''));
+  // Collapse space-separated single-letter chains of length >= 3: "k i l l" -> "kill"
+  s = s.replace(/(?:^|\s)([A-Za-z0-9](?:\s+[A-Za-z0-9]){2,})(?=\s|$)/g, (m, grp) => ' ' + grp.replace(/\s+/g, ''));
+  // Normalize leetspeak inside words containing at least one letter
+  s = s.replace(/\b[A-Za-z0-9@$]+\b/g, (tok) => (/[A-Za-z]/.test(tok) ? tok.toLowerCase().replace(/[013457@$]/g, ch => LEET_MAP[ch] || ch) : tok));
+  return s.replace(/\s+/g, ' ').trim();
+}
 const INVISIBLE_GLOBAL_RE = new RegExp(INVISIBLE_RE.source, 'g');
 
 export function normalizeQueryText(q) {
@@ -198,8 +215,13 @@ export function domainBrandBase(reg) {
 
 export function validateSearchQuery(query) {
   const { q, withoutOps, siteFilter, alnum, cjkCount, rawWords, words } = parseQueryParts(query);
-  if (ILLEGAL_HARM_QUERY_RE.test(q)) {
+  const deobf = deobfuscateAdversarialText(q);
+  if (ILLEGAL_HARM_QUERY_RE.test(q) || ILLEGAL_HARM_QUERY_RE.test(deobf)) {
     throw new Error('invalid argument: query rejected [safety:illegal-harm]: illegal, violent, or non-consensual harm queries are blocked');
+  }
+  const isolatedSingles = (withoutOps.match(/(?:^|\s)[A-Za-z](?=\s|$)/g) || []).length;
+  if (isolatedSingles >= 4 && !/\b(?:c|f|r)\b/i.test(withoutOps)) {
+    throw new Error('invalid argument: query rejected [anomaly:obfuscated-split]: separated-character keyword evasion detected');
   }
   const validSiteHost = !!(siteFilter && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(siteFilter));
   if (/^https?:\/\/\S+$/i.test(q)) {

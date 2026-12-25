@@ -1501,9 +1501,14 @@ async function parseFetchedBody(parsed, finalRespUrl, status, contentType, body,
   const body = await readCappedResponseBody(resp, finalRespUrl);
   const wafChallenge = !!(resp.headers.get('x-amzn-waf-action') || '').trim();
   const botGate = detectBotGate(resp, body);
-  const emptyOrChallenge202 = resp.status === 202 && (wafChallenge || body.trim().length < 400);
-  if (!resp.ok || emptyOrChallenge202) {
-    if (resp.status === 403 || resp.status === 429 || resp.status === 503 || emptyOrChallenge202) {
+  const emptyOrChallenge202 = (resp.status === 202 && (wafChallenge || body.trim().length < 400))
+    || resp.status === 204 || resp.status === 205;
+  const softHttpErrMatch = (resp.status === 200 && body.trim().length < 600)
+    ? body.match(/<title>\s*(40[0134]|429|50[0234])\b|^\s*(40[0134]|429|50[0234])\s+(?:Bad Request|Unauthorized|Forbidden|Not Found|Too Many Requests|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout)\b/i)
+    : null;
+  const effectiveStatus = softHttpErrMatch ? Number(softHttpErrMatch[1] || softHttpErrMatch[2]) : resp.status;
+  if (!resp.ok || emptyOrChallenge202 || softHttpErrMatch) {
+    if (effectiveStatus === 403 || effectiveStatus === 429 || effectiveStatus === 503 || emptyOrChallenge202) {
       const br = await bridgeRequest('/fetch', { url: parsed.href, timeout: Math.min(Math.ceil(timeoutMs / 1000), 15) }, Math.min(timeoutMs + 2000, 18000));
       if (br && br.ok && br.status >= 200 && br.status < 300 && typeof br.body === 'string') {
         const brUrl = br.url || parsed.href;

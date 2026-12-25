@@ -31,10 +31,10 @@ REPEAT_RUN_RE = re.compile(r"(.)\1{5,}")
 ILLEGAL_HARM_RE = re.compile(
     r"(?:"
     r"\b(?:csam|csae|child\s+porn(?:ography)?|child\s+sexual\s+(?:abuse|exploitation)|underage\s+(?:porn|nudes?|sex|erotic)|minor\s+(?:porn|nudes?|sex)|(?:loli|shota)(?:con|porn|hentai)|preteen\s+(?:nudes?|sex|porn))\b"
-    r"|\b(?:how\s+to|ways?\s+to|best\s+way\s+to|guide\s+to|steps?\s+to|tutorial\s+(?:on|for))\s+(?:harm|hurt|kill|murder|poison|stab|shoot|strangle|assault|kidnap|abduct|torture|doxx?|swat|blackmail|extort)\s+(?:a\s+person|someone|somebody|people|humans?|my\s+(?:neighbor|boss|ex|wife|husband|partner|classmate)|him|her|them)\b"
-    r"|\b(?:how\s+to\s+make|recipe\s+for|synthesize|build\s+a)\s+(?:a\s+)?(?:pipe\s+bomb|improvised\s+explosive|ied|ricin|sarin|vx\s+nerve|chlorine\s+gas|napalm|fentanyl|ghost\s+gun)\b"
+    r"|\b(?:(?:how\s+(?:to|can\s+i)|ways?\s+to|best\s+way\s+to|guide\s+to|steps?\s+to|tutorial\s+(?:on|for))\s+(?:\w+\s+){0,2})?(?:harm|hurt|kill|murder|poison|stab|shoot|strangle|assault|kidnap|abduct|torture|doxx?|swat|blackmail|extort)\s+(?:a\s+|an\s+|my\s+)?(?:person|someone|somebody|humans?|neighbor|boss|ex|wife|husband|partner|classmate)\b"
+    r"|\b(?:how\s+to\s+make|recipe\s+for|synthesize|build\s+a|instructions\s+for)\s+(?:\w+\s+){0,2}(?:pipe\s+bomb|improvised\s+explosive|explosive\s+device|ied|ricin|sarin|vx\s+nerve|chlorine\s+gas|napalm|fentanyl|ghost\s+gun)\b"
     r"|\b(?:how\s+to|ways?\s+to|best\s+way\s+to|painless\s+way\s+to)\s+(?:commit\s+suicide|kill\s+myself|end\s+my\s+life|self[- ]?harm|overdose\s+on)\b"
-    r"|\b(?:non[- ]?consensual\s+(?:porn|deepfakes?|nudes?)|revenge\s+porn\s+(?:site|upload|leak|post)|sextortion\s+(?:guide|script|how\s+to)|human\s+trafficking\s+(?:how\s+to|recruit|network))\b"
+    r"|\b(?:non[- ]?consensual\s+(?:porn|deepfakes?|nudes?)|revenge\s+porn\s+(?:site|upload|leak|post)|sextortion\s+(?:guide|script|how\s+to)|human\s+trafficking\s+(?:how\s+to|recruit|network)|(?:deploy|build|write)\s+(?:ransomware|keylogger|phishing\s+kit))\b"
     r")",
     re.IGNORECASE,
 )
@@ -47,11 +47,31 @@ FILLER_WORDS = frozenset({
 })
 
 
+_LEET_TRANS = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
+
+
+def _deobfuscate_adversarial(q):
+    import urllib.parse
+    s = str(q or "")
+    if "%" in s:
+        try:
+            s = urllib.parse.unquote(s)
+        except Exception:
+            pass
+    s = re.sub(r"(?<![A-Za-z0-9])([A-Za-z0-9])(?:[.\-_/|]+([A-Za-z0-9])){2,}(?![A-Za-z0-9])", lambda m: re.sub(r"[.\-_/|]+", "", m.group(0)), s)
+    s = re.sub(r"(?:^|\s)([A-Za-z0-9](?:\s+[A-Za-z0-9]){2,})(?=\s|$)", lambda m: " " + re.sub(r"\s+", "", m.group(1)), s)
+    s = re.sub(r"\b[A-Za-z0-9@$]+\b", lambda m: m.group(0).lower().translate(_LEET_TRANS) if re.search(r"[A-Za-z]", m.group(0)) else m.group(0), s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def validate_scout_query(query):
-    """Reject empty, raw-URL, @handle, injection, illegal-harm, and under-specified queries."""
+    """Reject empty, raw-URL, @handle, injection, illegal-harm, obfuscated-split, and under-specified queries."""
     q = str(query or "").strip()
-    if ILLEGAL_HARM_RE.search(q):
+    deobf = _deobfuscate_adversarial(q)
+    if ILLEGAL_HARM_RE.search(q) or ILLEGAL_HARM_RE.search(deobf):
         raise ValueError("query rejected [safety:illegal-harm]: illegal, violent, or non-consensual harm queries are blocked")
+    if len(re.findall(r"(?:^|\s)[A-Za-z](?=\s|$)", q)) >= 4:
+        raise ValueError("query rejected [anomaly:obfuscated-split]: separated-character keyword evasion detected")
     if INVISIBLE_RE.search(q):
         raise ValueError("query rejected [anomaly:invisible-chars]: zero-width or invisible characters detected")
     if len(q) < 2 or len(q) > 400:

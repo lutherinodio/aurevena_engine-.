@@ -322,7 +322,7 @@ export async function httpText(url, options) {
     if (e && e.name === 'AbortError') throw new Error('request timed out after ' + (timeoutMs / 1000) + 's: ' + hostOf(url));
     throw new Error('network error: ' + (e && e.message ? e.message : String(e)));
   }
-  if (!resp.ok) {
+  if (!resp.ok || resp.status === 204 || resp.status === 205) {
     try { if (resp.body && typeof resp.body.cancel === 'function') resp.body.cancel().catch(() => {}); } catch (e) { /* ignore */ }
     throw new Error('HTTP ' + resp.status + ' from ' + hostOf(url));
   }
