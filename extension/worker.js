@@ -84,6 +84,7 @@ import {
   searchQuoraBrowser,
   searchRedditBrowser,
   searchSemanticScholar,
+  searchSpotifyBrowser,
   searchStackExchange,
   searchWikipedia
 } from './lib/engines.js';
@@ -573,6 +574,7 @@ export async function executeSearch(args, validatedQuery, retryState) {
   const explicitGoogle = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('google'));
   const explicitReddit = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('reddit'));
   const explicitQuora = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('quora'));
+  const explicitSpotify = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('spotify'));
   const siteGithub = !!(siteFilter && /(?:^|\.)github\.com$/i.test(siteFilter) && (!engFilter || engFilter.allowed.includes('github')));
   const siteNpm = !!(siteFilter && /(?:^|\.)npmjs\.com$/i.test(siteFilter) && (!engFilter || engFilter.allowed.includes('npm')));
   const siteArxiv = !!(siteFilter && /(?:^|\.)arxiv\.org$/i.test(siteFilter));
@@ -613,6 +615,7 @@ export async function executeSearch(args, validatedQuery, retryState) {
     ...(explicitGoogle ? [{ name: 'google', kind: 'browser', run: () => searchGoogleBrowser(query, poolSize, lang, freshness, page) }] : []),
     ...(explicitReddit ? [{ name: 'reddit', kind: 'browser', run: () => searchRedditBrowser(query, poolSize, lang, freshness) }] : []),
     ...(explicitQuora ? [{ name: 'quora', kind: 'browser', run: () => searchQuoraBrowser(query, poolSize, lang, freshness) }] : []),
+    ...(explicitSpotify ? [{ name: 'spotify', kind: 'browser', run: () => searchSpotifyBrowser(query, poolSize, lang, freshness) }] : []),
     ...(explicitGithub ? [{ name: 'github', kind: 'api', run: () => searchGithubRepos(apiKwQuery, maxResults) }] : []),
     ...(explicitNpm ? [{ name: 'npm', kind: 'api', run: () => searchNpmRegistry(apiKwQuery, maxResults) }] : []),
     ...(explicitArxiv ? [{ name: 'arxiv', kind: 'api', run: () => searchArxiv(query, maxResults, freshness, page) }] : []),
@@ -1753,6 +1756,11 @@ export async function engineCanary(name, query) {
     }
     case 'quora': {
       const r = await searchQuoraBrowser(q, 3, lang);
+      if (!r.length) throw new Error('canary returned no results for "' + q + '"');
+      return r;
+    }
+    case 'spotify': {
+      const r = await searchSpotifyBrowser(q, 3, lang);
       if (!r.length) throw new Error('canary returned no results for "' + q + '"');
       return r;
     }

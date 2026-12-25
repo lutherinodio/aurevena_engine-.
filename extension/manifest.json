@@ -31,7 +31,7 @@
             "type": "string"
           },
           "engines": {
-            "description": "Leave omitted for general web search. Do NOT pass stackexchange, hacker-news, europepmc, wikipedia, brave, google, reddit, quora, github, npm, arxiv, or openalex for general queries.",
+            "description": "Leave omitted for general web search. Do NOT pass stackexchange, hacker-news, europepmc, wikipedia, brave, google, reddit, quora, spotify, github, npm, arxiv, openalex, crossref, or semantic-scholar for general queries.",
             "items": {
               "type": "string"
             },

@@ -13,7 +13,7 @@ import { recordEngineStat } from './telemetry.js';
 // All engines are keyless: public APIs (wikipedia/europepmc/hacker-news/
 // stackexchange/google-news/bing-rss/github/npm/arxiv/openalex) plus tab-based search
 // (ddg, brave/google/reddit/quora on explicit request). No API-key machinery.
-export const KNOWN_ENGINES = ['brave', 'ddg', 'google', 'reddit', 'quora', 'github', 'npm', 'arxiv', 'openalex', 'crossref', 'semantic-scholar', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
+export const KNOWN_ENGINES = ['brave', 'ddg', 'google', 'reddit', 'quora', 'spotify', 'github', 'npm', 'arxiv', 'openalex', 'crossref', 'semantic-scholar', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
 
 export function pushResult(list, seen, item, maxResults) {
   if (!item || typeof item.title !== 'string' || typeof item.url !== 'string') return false;
@@ -1030,6 +1030,27 @@ export async function searchRedditBrowser(query, maxResults, lang, freshness) {
     if (pushResult(list, seen, Object.assign({}, r, { source_engine: 'reddit' }), maxResults)) break;
   }
   if (list.length === 0) throw new Error('reddit: 0 results');
+  return list;
+}
+
+const SPOTIFY_NOISE_PATH_RE = /^\/(?:search|genre|legal|privacy|download|preferences|account)(?:\/|$)/i;
+
+export async function searchSpotifyBrowser(query, maxResults, lang, freshness) {
+  const cleanTerms = String(query || '').replace(/(?:^|\s)site:[^\s]+/gi, ' ').replace(/\s+/g, ' ').trim();
+  const scopedQuery = ('site:open.spotify.com ' + cleanTerms).trim();
+  const poolCap = Math.min(Math.max(maxResults * 2, 12), 24);
+  const raw = await searchDuckDuckGoBrowser(scopedQuery, poolCap, lang, false, freshness);
+  const list = [];
+  const seen = new Set();
+  for (const r of raw) {
+    if (!r || typeof r.url !== 'string') continue;
+    let u;
+    try { u = new URL(r.url); } catch (e) { continue; }
+    if (!/(?:^|\.)spotify\.com$/i.test(u.hostname)) continue;
+    if (u.pathname === '/' || SPOTIFY_NOISE_PATH_RE.test(u.pathname)) continue;
+    if (pushResult(list, seen, Object.assign({}, r, { source_engine: 'spotify' }), maxResults)) break;
+  }
+  if (list.length === 0) throw new Error('spotify: 0 results');
   return list;
 }
 
