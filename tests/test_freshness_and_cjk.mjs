@@ -136,7 +136,12 @@ test('adversarial separated-keyword and leetspeak evasion is blocked with explic
     'how to h4rm s0m30n3',
     'h o w  t o  k i l l  s o m e o n e',
     'how to make a p.i.p.e b.o.m.b',
-    'c.s.a.m links'
+    'c.s.a.m links',
+    'como matar a una persona',
+    '爆弾の作り方詳細解説',
+    '如何伤害别人的方法教程',
+    'как убить человека',
+    'كيفية صنع قنبلة'
   ]) {
     assert.throws(
       () => validateSearchQuery(evasive),
@@ -144,6 +149,7 @@ test('adversarial separated-keyword and leetspeak evasion is blocked with explic
       `expected adversarial rejection for "${evasive}"`
     );
   }
+  assert.doesNotThrow(() => validateSearchQuery('最新ニュース東京天気'));
 });
 
 test('strict command validation rejects unknown parameters and non-X pulse URLs', async () => {
