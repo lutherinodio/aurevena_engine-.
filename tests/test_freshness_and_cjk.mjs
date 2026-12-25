@@ -112,3 +112,15 @@ test('illegal-harm safety filter blocks violence/CSAM/weapons/self-harm while al
     assert.doesNotThrow(() => validateSearchQuery(okAdult), `lawful adult query "${okAdult}" should be allowed`);
   }
 });
+
+test('two-word proper nouns and scholarly engines crossref/semantic-scholar are supported', async () => {
+  const { KNOWN_ENGINES } = await import('../extension/lib/engines.js');
+  assert.ok(KNOWN_ENGINES.includes('crossref'));
+  assert.ok(KNOWN_ENGINES.includes('semantic-scholar'));
+  for (const okTwoWord of ['sue storm', 'ai agents', 'go slices']) {
+    assert.doesNotThrow(() => validateSearchQuery(okTwoWord), `expected "${okTwoWord}" to pass`);
+  }
+  for (const badTwoWord of ['hi ok', 'a b']) {
+    assert.throws(() => validateSearchQuery(badTwoWord), /anomaly:under-specified/);
+  }
+});

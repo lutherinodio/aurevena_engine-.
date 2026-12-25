@@ -483,10 +483,12 @@ export function validateSearchQuery(query) {
     ? 1.3
     : ((hasQuestionPrefix && hasContentAnchor && infoBits >= 44)
       ? 1.65
-      : (substantiveTokens.length <= 2 ? 2.0 : 2.4));
+      : ((substantiveTokens.length === 2 && hasContentAnchor && alnumLen >= 7)
+        ? 1.65
+        : (substantiveTokens.length <= 2 ? 2.0 : 2.4)));
   // Total-entropy floor scales with query length: "rust async" (10 chars,
-  // ~29 bits) is fine, tiny fragments are not.
-  const infoFloor = Math.min(minBits, Math.max(validSiteHost ? 16 : 24, Math.round(alnumLen * 2.5)));
+  // ~29 bits) and "sue storm" (8 chars, ~22 bits) pass, tiny fragments do not.
+  const infoFloor = Math.min(minBits, Math.max(validSiteHost ? 16 : 20, Math.round(alnumLen * 2.5)));
   if (substantiveTokens.length >= 2 && specificWeight < minWeight) {
     throw new Error('invalid argument: query rejected [anomaly:under-specified]: short/generic query lacks structural specificity — express a complete question or detailed multi-aspect clause');
   }

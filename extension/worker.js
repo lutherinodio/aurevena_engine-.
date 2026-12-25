@@ -71,6 +71,7 @@ import {
   searchArxiv,
   searchBingRss,
   searchBrave,
+  searchCrossref,
   searchDuckDuckGoBrowser,
   searchEuropePmc,
   searchGithubRepos,
@@ -82,6 +83,7 @@ import {
   searchOpenAlex,
   searchQuoraBrowser,
   searchRedditBrowser,
+  searchSemanticScholar,
   searchStackExchange,
   searchWikipedia
 } from './lib/engines.js';
@@ -581,6 +583,8 @@ export async function executeSearch(args, validatedQuery, retryState) {
     || !!(engFilter && engFilter.explicit && engFilter.allowed.includes('arxiv'));
   const explicitOpenAlex = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('openalex'))
     || !!(siteArxiv && engFilter && !engFilter.allowed.includes('arxiv') && engFilter.allowed.includes('openalex'));
+  const explicitCrossref = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('crossref'));
+  const explicitSemanticScholar = !!(engFilter && engFilter.explicit && engFilter.allowed.includes('semantic-scholar'));
   const siteInfo = siteFilter ? classifySiteHost(siteFilter) : null;
   const siteDiscoveryTerms = siteFilter ? stripSearchOperators(query) : '';
   const siteDiscoveryPromise = (siteFilter && (siteInfo || mapSite || !siteDiscoveryTerms))
@@ -613,6 +617,8 @@ export async function executeSearch(args, validatedQuery, retryState) {
     ...(explicitNpm ? [{ name: 'npm', kind: 'api', run: () => searchNpmRegistry(apiKwQuery, maxResults) }] : []),
     ...(explicitArxiv ? [{ name: 'arxiv', kind: 'api', run: () => searchArxiv(query, maxResults, freshness, page) }] : []),
     ...(explicitOpenAlex ? [{ name: 'openalex', kind: 'api', run: () => searchOpenAlex(apiKwQuery, maxResults, freshness, page) }] : []),
+    ...(explicitCrossref ? [{ name: 'crossref', kind: 'api', run: () => searchCrossref(apiKwQuery, maxResults, freshness) }] : []),
+    ...(explicitSemanticScholar ? [{ name: 'semantic-scholar', kind: 'api', run: () => searchSemanticScholar(apiKwQuery, maxResults, freshness) }] : []),
     ...(seSiteExplicit ? [seEntry] : []),
     { name: 'ddg', kind: 'browser', run: () => searchDuckDuckGoBrowser(query, poolSize, lang, false, freshness, { rich: true, page: page }) },
     { name: 'bing-rss', kind: 'api', run: () => searchBingRss(kwQuery, maxResults) },
@@ -1767,6 +1773,16 @@ export async function engineCanary(name, query) {
     }
     case 'openalex': {
       const r = await searchOpenAlex(q, 3);
+      if (!r.length) throw new Error('canary returned no results for "' + q + '"');
+      return r;
+    }
+    case 'crossref': {
+      const r = await searchCrossref(q, 3);
+      if (!r.length) throw new Error('canary returned no results for "' + q + '"');
+      return r;
+    }
+    case 'semantic-scholar': {
+      const r = await searchSemanticScholar(q, 3);
       if (!r.length) throw new Error('canary returned no results for "' + q + '"');
       return r;
     }

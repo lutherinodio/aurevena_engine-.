@@ -13,7 +13,7 @@ import { recordEngineStat } from './telemetry.js';
 // All engines are keyless: public APIs (wikipedia/europepmc/hacker-news/
 // stackexchange/google-news/bing-rss/github/npm/arxiv/openalex) plus tab-based search
 // (ddg, brave/google/reddit/quora on explicit request). No API-key machinery.
-export const KNOWN_ENGINES = ['brave', 'ddg', 'google', 'reddit', 'quora', 'github', 'npm', 'arxiv', 'openalex', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
+export const KNOWN_ENGINES = ['brave', 'ddg', 'google', 'reddit', 'quora', 'github', 'npm', 'arxiv', 'openalex', 'crossref', 'semantic-scholar', 'europepmc', 'hacker-news', 'stackexchange', 'bing-rss', 'wikipedia', 'google-news'];
 
 export function pushResult(list, seen, item, maxResults) {
   if (!item || typeof item.title !== 'string' || typeof item.url !== 'string') return false;
@@ -51,7 +51,7 @@ export function pushResult(list, seen, item, maxResults) {
 
 export function rrfMerge(lists, maxResults, customWeights) {
   const WEIGHTS = Object.assign({
-    brave: 1, ddg: 1, google: 1, 'bing-rss': 1, github: 1.0, npm: 0.95, arxiv: 1.0, openalex: 0.95, 'wiki-api': 1.15, sitemap: 1.0,
+    brave: 1, ddg: 1, google: 1, 'bing-rss': 1, github: 1.0, npm: 0.95, arxiv: 1.0, openalex: 0.95, crossref: 0.95, 'semantic-scholar': 0.98, 'wiki-api': 1.15, sitemap: 1.0,
     reddit: 0.85, quora: 0.75, europepmc: 0.75, wikipedia: 0.5, 'hacker-news': 0.5, stackexchange: 0.5, 'google-news': 0.5
   }, customWeights || {});
   const scores = new Map();
@@ -1267,6 +1267,58 @@ async function searchCrossrefFallback(compact, cap, freshness, maxResults) {
   return list;
 }
 
+export async function searchCrossref(query, maxResults, freshness) {
+  const cleanQ = String(query || '').replace(/(?:^|\s)site:[^\s]+/gi, ' ').replace(/\s+/g, ' ').trim();
+  const compact = cleanQ.split(/\s+/).slice(0, 12).join(' ');
+  if (!compact) return [];
+  const cap = Math.min(Math.max(Number(maxResults) || 10, 5), 20);
+  return await searchCrossrefFallback(compact, cap, freshness, maxResults);
+}
+
+export async function searchSemanticScholar(query, maxResults, freshness) {
+  const cleanQ = String(query || '').replace(/(?:^|\s)site:[^\s]+/gi, ' ').replace(/\s+/g, ' ').trim();
+  const compact = cleanQ.split(/\s+/).slice(0, 12).join(' ');
+  if (!compact) return [];
+  const cap = Math.min(Math.max(Number(maxResults) || 10, 5), 20);
+  const nowYear = new Date().getUTCFullYear();
+  let yearParam = '';
+  if (freshness === 'day' || freshness === 'week' || freshness === 'month' || freshness === 'year') {
+    const minYear = freshness === 'year' ? nowYear - 1 : nowYear;
+    yearParam = '&year=' + minYear + '-';
+  }
+  const fields = 'title,url,abstract,year,citationCount,publicationDate,openAccessPdf,externalIds';
+  const url = 'https://api.semanticscholar.org/graph/v1/paper/search?query=' + encodeURIComponent(compact)
+    + '&limit=' + cap + '&fields=' + fields + yearParam;
+  const data = await fetchJsonChecked(url, { headers: { accept: 'application/json' } }, 'semantic-scholar');
+  const items = Array.isArray(data && data.data) ? data.data : [];
+  const list = [];
+  const seen = new Set();
+  for (const p of items) {
+    if (!p || !p.title) continue;
+    const doi = p.externalIds && typeof p.externalIds.DOI === 'string' ? p.externalIds.DOI : '';
+    const link = isHttpUrl(p.url) ? p.url : (doi ? 'https://doi.org/' + encodeURI(doi) : '');
+    if (!link) continue;
+    const pubYear = p.year ? String(p.year) : '';
+    const age = typeof p.publicationDate === 'string' && p.publicationDate ? p.publicationDate : pubYear;
+    const cites = typeof p.citationCount === 'number' ? p.citationCount : 0;
+    const meta = (pubYear || '') + (cites ? ' · cited ' + cites + 'x' : '');
+    const rawAbs = typeof p.abstract === 'string' ? cleanText(p.abstract) : '';
+    const snippet = meta ? (rawAbs ? meta + ' — ' + rawAbs : meta) : rawAbs;
+    const sitelinks = [];
+    if (p.openAccessPdf && isHttpUrl(p.openAccessPdf.url)) {
+      sitelinks.push({ title: 'PDF', url: p.openAccessPdf.url });
+    }
+    if (doi) {
+      const doiUrl = 'https://doi.org/' + encodeURI(doi);
+      if (doiUrl !== link) sitelinks.push({ title: 'DOI', url: doiUrl });
+    }
+    const row = { title: cleanText(p.title), url: link, snippet, age };
+    if (sitelinks.length > 0) row.sitelinks = sitelinks;
+    if (pushResult(list, seen, row, maxResults)) break;
+  }
+  return list;
+}
+
 // Four days covers arXiv's Friday-Sunday UTC announcement freeze.
 const ARXIV_WINDOW_DAYS = { day: 4, week: 10, month: 35, year: 370 };
 const ARXIV_OLD_ID_RE = /\b(?:hep-(?:th|ph|lat|ex)|astro-ph|cond-mat|gr-qc|math-ph|nucl-(?:ex|th)|physics|quant-ph|cs|math|q-bio|q-fin|stat)(?:\.[A-Za-z-]+)?\/\d{7}(?:v\d+)?\b/gi;
@@ -1821,9 +1873,33 @@ async function fetchSiteIndex(siteInfo) {
       }
     }
   } else {
-    const sitemapUrl = siteInfo.origin + '/sitemap.xml';
-    const { body } = await httpTextWithTlsFallback(sitemapUrl);
-    const parsed = parseSitemapXml(body);
+    let parsed = { urls: [], sitemaps: [] };
+    try {
+      const { body } = await httpTextWithTlsFallback(siteInfo.origin + '/sitemap.xml');
+      parsed = parseSitemapXml(body);
+    } catch (e) { /* try robots.txt and sitemap_index.xml */ }
+    if (parsed.urls.length === 0 && parsed.sitemaps.length === 0) {
+      const fallbackSitemaps = [];
+      try {
+        const robots = await httpTextWithTlsFallback(siteInfo.origin + '/robots.txt');
+        for (const line of String(robots.body || '').split(/\r?\n/)) {
+          const m = line.match(/^\s*Sitemap:\s*(\S+)/i);
+          if (m && m[1]) fallbackSitemaps.push(m[1].trim());
+        }
+      } catch (e) { /* ignore missing robots.txt */ }
+      if (fallbackSitemaps.length === 0) fallbackSitemaps.push(siteInfo.origin + '/sitemap_index.xml');
+      for (const smCandidate of fallbackSitemaps.slice(0, 2)) {
+        try {
+          const u = assertPublicUrl(smCandidate);
+          const res = await httpTextWithTlsFallback(u.href);
+          const p2 = parseSitemapXml(res.body);
+          if (p2.urls.length > 0 || p2.sitemaps.length > 0) {
+            parsed = p2;
+            break;
+          }
+        } catch (e) { /* try next candidate */ }
+      }
+    }
     let rawUrls = parsed.urls;
     if (parsed.sitemaps.length > 0) {
       hasMore = parsed.sitemaps.length > 3;
